@@ -14,6 +14,7 @@ import {
   type WireColorKey,
   type ViewKey,
 } from './model';
+import { schTerms, termPosFor } from './schematic';
 
 export interface TermRef extends WBTerminal {
   x: number;
@@ -39,9 +40,12 @@ interface Props {
   viewW: number;
   viewH: number;
   svgRef: RefObject<SVGSVGElement | null>;
+  wireDropTerm: WBTerminal | null;
   onCompPointerDown: (e: ReactPointerEvent, id: string) => void;
   onTermPointerDown: (e: ReactPointerEvent, comp: string, term: string) => void;
   onWirePointerDown: (e: ReactPointerEvent, id: string) => void;
+  onWireGripPointerDown: (e: ReactPointerEvent, id: string) => void;
+  onWireEndPointerDown: (e: ReactPointerEvent, id: string, end: 'from' | 'to') => void;
   onTermHover: (t: WBTerminal | null) => void;
   onBgPointerDown: (e: ReactPointerEvent) => void;
   onBgPointerMove: (e: ReactPointerEvent) => void;
@@ -68,42 +72,51 @@ interface Pt { x: number; y: number }
 function wireGeometry(a: { x: number; y: number; ox?: number; oy?: number }, b: { x: number; y: number; ox?: number; oy?: number }, bend = 0) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  const aHoriz = a.ox != null && a.oy != null ? Math.abs(a.ox) > Math.abs(a.oy) : Math.abs(dx) > Math.abs(dy);
-  const bHoriz = b.ox != null && b.oy != null ? Math.abs(b.ox) > Math.abs(b.oy) : aHoriz;
-  const aox = a.ox ?? (aHoriz ? (Math.sign(dx) || 1) : 0);
-  const aoy = a.oy ?? (aHoriz ? 0 : (Math.sign(dy) || 1));
-  const box = b.ox ?? (bHoriz ? -(Math.sign(dx) || 1) : 0);
-  const boy = b.oy ?? (bHoriz ? 0 : -(Math.sign(dy) || 1));
+  const aVert = a.ox != null && a.oy != null ? Math.abs(a.oy) >= Math.abs(a.ox) : Math.abs(dy) >= Math.abs(dx);
+  const bVert = b.ox != null && b.oy != null ? Math.abs(b.oy) >= Math.abs(b.ox) : aVert;
   const stub = 22;
   let pts: Pt[];
-  if (!aHoriz && !bHoriz) {
-    if (Math.abs(a.x - b.x) < 1.5) {
-      pts = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+  if (aVert && bVert) {
+    if (Math.abs(a.x - b.x) < 1) {
+      if (Math.abs(bend) < 1) {
+        pts = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+      } else {
+        const my = (a.y + b.y) / 2;
+        pts = [{ x: a.x, y: a.y }, { x: a.x, y: my - 14 }, { x: a.x + bend, y: my - 14 }, { x: a.x + bend, y: my + 14 }, { x: b.x, y: my + 14 }, { x: b.x, y: b.y }];
+      }
     } else {
-      const pa = { x: a.x + aox * stub, y: a.y + aoy * stub };
-      const pb = { x: b.x + box * stub, y: b.y + boy * stub };
-      const my = (pa.y + pb.y) / 2 + bend;
-      pts = [{ x: a.x, y: a.y }, pa, { x: pa.x, y: my }, { x: pb.x, y: my }, pb, { x: b.x, y: b.y }];
+      const near = Math.abs(a.y - b.y) < 40;
+      const my = near ? b.y + bend : (a.y + b.y) / 2 + bend;
+      pts = [{ x: a.x, y: a.y }, { x: a.x, y: my }, { x: b.x, y: my }, { x: b.x, y: b.y }];
     }
-  } else if (aHoriz && bHoriz) {
-    if (Math.abs(a.y - b.y) < 1.5) {
-      pts = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+  } else if (!aVert && !bVert) {
+    if (Math.abs(a.y - b.y) < 1) {
+      if (Math.abs(bend) < 1) {
+        pts = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+      } else {
+        const mx = (a.x + b.x) / 2;
+        pts = [{ x: a.x, y: a.y }, { x: mx - 14, y: a.y }, { x: mx - 14, y: a.y + bend }, { x: mx + 14, y: a.y + bend }, { x: mx + 14, y: b.y }, { x: b.x, y: b.y }];
+      }
     } else {
-      const pa = { x: a.x + aox * stub, y: a.y + aoy * stub };
-      const pb = { x: b.x + box * stub, y: b.y + boy * stub };
-      const mx = (pa.x + pb.x) / 2 + bend;
-      pts = [{ x: a.x, y: a.y }, pa, { x: mx, y: pa.y }, { x: mx, y: pb.y }, pb, { x: b.x, y: b.y }];
+      const near = Math.abs(a.x - b.x) < 40;
+      const mx = near ? b.x + bend : (a.x + b.x) / 2 + bend;
+      pts = [{ x: a.x, y: a.y }, { x: mx, y: a.y }, { x: mx, y: b.y }, { x: b.x, y: b.y }];
     }
-  } else if (!aHoriz && bHoriz) {
-    const pa = { x: a.x + aox * stub, y: a.y + aoy * stub };
-    const pb = { x: b.x + box * stub, y: b.y + boy * stub };
-    const my = pb.y + bend;
-    pts = [{ x: a.x, y: a.y }, pa, { x: pa.x, y: my }, { x: pb.x, y: my }, pb, { x: b.x, y: b.y }];
+  } else if (aVert && !bVert) {
+    // a enters vertically, b enters from the side
+    const sgn = Math.sign(b.x - a.x) || 1;
+    const bx = b.ox != null ? b.x + b.ox * stub : b.x - sgn * stub;
+    const base = Math.abs(a.y - b.y) < 40 ? b.y : a.y;
+    const cy = base + bend;
+    pts = [{ x: a.x, y: a.y }, { x: a.x, y: cy }, { x: bx, y: cy }, { x: bx, y: b.y }, { x: b.x, y: b.y }];
   } else {
-    const pa = { x: a.x + aox * stub, y: a.y + aoy * stub };
-    const pb = { x: b.x + box * stub, y: b.y + boy * stub };
-    const mx = pa.x + bend;
-    pts = [{ x: a.x, y: a.y }, pa, { x: mx, y: pa.y }, { x: mx, y: pb.y }, pb, { x: b.x, y: b.y }];
+    // a enters from the side, b enters vertically
+    const sgnX = Math.sign(dx) || 1;
+    const ax = a.ox != null ? a.x + a.ox * stub : a.x + sgnX * stub;
+    const sgnY = Math.sign(dy) || 1;
+    const by = b.oy != null ? b.y + b.oy * stub : b.y - sgnY * stub;
+    const cx = (ax + b.x) / 2 + bend;
+    pts = [{ x: a.x, y: a.y }, { x: ax, y: a.y }, { x: cx, y: a.y }, { x: cx, y: by }, { x: b.x, y: by }, { x: b.x, y: b.y }];
   }
   // Drop duplicate points
   const clean: Pt[] = [];
@@ -384,7 +397,7 @@ function SideLabel({ text, x, y, fill = LA_GREEN }: { text: string; x: number; y
 }
 
 /** Clean electrical line-art symbols on a dark grid, like a hand-drawn classroom schematic. */
-function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
+export function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
   const { w, h } = BOX_SPEC[comp.kit];
   const id = comp.id;
   const coilOn = !!solved.coils[id];
@@ -530,6 +543,272 @@ function laStroke(on: boolean) {
   return on ? '#4ade80' : '#7b838c';
 }
 
+/* ------------------- reference line-art schematic (v2) -------------------- */
+
+const SL = { stroke: '#d7dbe0', dim: '#8b939c', green: '#4ade80', orange: '#f5a524', blue: '#3b82f6', red: '#ef5350' };
+const SLW = 2.2;
+
+function SlLabel({ text, x, y, fill = SL.green }: { text: string; x: number; y: number; fill?: string }) {
+  return (
+    <text transform={`translate(${x} ${y}) rotate(-90)`} textAnchor="middle" fontSize={11} fill={fill} fontWeight={800} letterSpacing="0.03em">{text}</text>
+  );
+}
+
+function SlSub({ text, x, y, fill = SL.orange, anchor = 'start' as const }: { text: string; x: number; y: number; fill?: string; anchor?: 'start' | 'middle' | 'end' }) {
+  return <text x={x} y={y} textAnchor={anchor} fontSize={9.4} fill={fill} fontWeight={700}>{text}</text>;
+}
+
+function SlContactDot({ x, y }: { x: number; y: number }) {
+  return <circle cx={x} cy={y} r={2.9} fill="#1b1d20" stroke={SL.stroke} strokeWidth={1.8} />;
+}
+
+/** Detached contactor coil (A1 top, A2 bottom). */
+function CoilSymbol({ label, on, tripped, sub }: { label: string; on: boolean; tripped?: boolean; sub?: string }) {
+  const col = tripped ? SL.red : on ? SL.green : SL.stroke;
+  return (
+    <g>
+      <line x1={0} y1={-36} x2={0} y2={-24} stroke={col} strokeWidth={SLW} strokeLinecap="round" />
+      <rect x={-18} y={-24} width={36} height={48} rx={2} fill={on ? 'rgba(74,222,128,.16)' : '#1b1d20'} stroke={col} strokeWidth={SLW} filter={on ? 'url(#wbGlow)' : undefined} />
+      <line x1={0} y1={24} x2={0} y2={36} stroke={col} strokeWidth={SLW} strokeLinecap="round" />
+      <SlLabel text={label} x={-30} y={0} fill={tripped ? SL.red : SL.green} />
+      {sub && <SlSub text={tripped ? 'Tripped' : sub} x={28} y={4} fill={on ? SL.orange : SL.dim} />}
+    </g>
+  );
+}
+
+/** Detached auxiliary / overload contact (first terminal top, second bottom). */
+function AuxSymbol({ label, closed, on, sub }: { label: string; closed: boolean; on?: boolean; sub?: string }) {
+  return (
+    <g>
+      <line x1={0} y1={-38} x2={0} y2={-14} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+      <SlContactDot x={0} y={-14} />
+      <line x1={0} y1={14} x2={closed ? 0 : 12} y2={closed ? -14 : -12} stroke={closed ? (on ? SL.green : SL.stroke) : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+      <line x1={0} y1={14} x2={0} y2={38} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+      <SlLabel text={label} x={-28} y={0} />
+      {sub && <SlSub text={sub} x={20} y={4} />}
+    </g>
+  );
+}
+
+/** Remote symbols for a contactor coil / auxiliary contact and overload 95–96. */
+function RemoteSchArt({ project, comp, solved, runtime }: { project: WBProject; comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
+  const parts = (project.sch?.parts ?? {});
+  if (comp.kit === 'contactor') {
+    const tripped = !!runtime.contactorTripped[comp.id];
+    const on = !!solved.coils[comp.id] && !tripped;
+    const coil = parts[`${comp.id}:coil`];
+    const auxKeys: [string, string, boolean][] = [['13', '14', true], ['21', '22', false], ['31', '32', true], ['41', '42', false]];
+    return (
+      <>
+        {coil && (
+          <g transform={`translate(${coil.x} ${coil.y})`}>
+            <CoilSymbol label={comp.label} on={on} tripped={tripped} sub={comp.tag} />
+          </g>
+        )}
+        {auxKeys.map(([a, , no]) => {
+          const p = parts[`${comp.id}:aux:${a}`];
+          if (!p) return null;
+          return (
+            <g key={a} transform={`translate(${p.x} ${p.y})`}>
+              <AuxSymbol label={comp.label} closed={no ? on : !on} on={no && on} sub={a === '13' ? 'Hold' : undefined} />
+            </g>
+          );
+        })}
+      </>
+    );
+  }
+  if (comp.kit === 'overload') {
+    const p = parts[`${comp.id}:aux:95`];
+    if (!p) return null;
+    const tripped = !!runtime.overloadTripped[comp.id];
+    return (
+      <g transform={`translate(${p.x} ${p.y})`}>
+        <AuxSymbol label={comp.label} closed={!tripped} sub="Overload" />
+      </g>
+    );
+  }
+  return null;
+}
+
+/** Reference-style line-art symbols. Geometry matches schematic.ts. */
+function SchematicLineArt({ comp, solved, runtime, project }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime; project: WBProject }) {
+  const id = comp.id;
+  const coilOn = !!solved.coils[id];
+  const motor = solved.motors[id];
+  const lampOn = !!solved.lamps[id];
+  const pressed = !!runtime.pressed[id];
+  const parts = project.sch?.parts ?? {};
+  const terms = project.sch?.terms ?? {};
+
+  switch (comp.kit) {
+    case 'supply': {
+      if (Object.keys(terms).some((k) => k.startsWith(`${id}:`))) return null;
+      return (
+        <g>
+          <circle cx={0} cy={0} r={30} fill="#1b1d20" stroke={SL.stroke} strokeWidth={SLW} />
+          <text x={0} y={-2} textAnchor="middle" fontSize={13} fill={SL.stroke} fontWeight={800}>3~</text>
+          <text x={0} y={12} textAnchor="middle" fontSize={8} fill={SL.dim} fontWeight={700}>415 V</text>
+          {[-24, 0, 24].map((x) => <line key={x} x1={x} y1={-64} x2={x} y2={-28} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />)}
+          <line x1={-12} y1={68} x2={-12} y2={28} stroke={SL.blue} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={24} y1={68} x2={24} y2={28} stroke={SL.green} strokeWidth={SLW} strokeLinecap="round" />
+          <SlLabel text={comp.label} x={-46} y={0} />
+        </g>
+      );
+    }
+    case 'mcb': {
+      const open = !!runtime.mcbOpen[id];
+      return (
+        <g>
+          {[-24, 0, 24].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-66} x2={x} y2={-22} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+              <SlContactDot x={x} y={-22} />
+              <line x1={x} y1={66} x2={x} y2={22} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+              <line x1={x} y1={22} x2={open ? x + 11 : x} y2={open ? -2 : -22} stroke={open ? SL.red : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+            </g>
+          ))}
+          <line x1={-30} y1={-4} x2={30} y2={-4} stroke={SL.dim} strokeWidth={1.3} strokeDasharray="3 4" />
+          <SlLabel text={comp.label} x={-44} y={0} />
+          <SlSub text={open ? 'Tripped' : 'On/Off'} x={38} y={4} fill={open ? SL.red : SL.orange} />
+        </g>
+      );
+    }
+    case 'contactor': {
+      const tripped = !!runtime.contactorTripped[id];
+      const closed = coilOn && !tripped;
+      const remoteCoil = !!parts[`${id}:coil`];
+      const auxHasRemote = (first: string) => !!parts[`${id}:aux:${first}`];
+      const auxDefs: [string, string, boolean, number][] = [['13', '14', true, 30], ['21', '22', false, -84], ['31', '32', true, 84], ['41', '42', false, 138]];
+      return (
+        <g>
+          {[-24, 0, 24].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-72} x2={x} y2={-26} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+              <SlContactDot x={x} y={-26} />
+              <line x1={x} y1={22} x2={x} y2={closed ? -26 : 6} stroke={closed ? SL.green : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+            </g>
+          ))}
+          <line x1={-30} y1={-4} x2={30} y2={-4} stroke={SL.dim} strokeWidth={1.3} strokeDasharray="3 4" />
+          <SlLabel text={comp.label} x={remoteCoil ? -42 : -46} y={-22} fill={tripped ? SL.red : SL.green} />
+          {comp.tag && <SlSub text={tripped ? 'Tripped' : comp.tag} x={38} y={4} fill={closed ? SL.orange : SL.dim} />}
+          {!remoteCoil && (
+            <g transform="translate(-30 74)">
+              <CoilSymbol label={comp.label} on={closed} tripped={tripped} sub={comp.tag} />
+            </g>
+          )}
+          {auxDefs.map(([a, b, no, x]) => {
+            if (auxHasRemote(a)) return null;
+            const exists = terminalDefs(comp).some((t) => t.term === a || t.term === b);
+            if (!exists) return null;
+            return (
+              <g key={a} transform={`translate(${x} 74)`}>
+                <AuxSymbol label={comp.label} closed={no ? closed : !closed} on={no && closed} />
+              </g>
+            );
+          })}
+        </g>
+      );
+    }
+    case 'overload': {
+      const tripped = !!runtime.overloadTripped[id];
+      const set = comp.props.overloadSet ?? 8;
+      const remoteAux = !!parts[`${id}:aux:95`];
+      return (
+        <g>
+          {[-24, 0, 24].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-58} x2={x} y2={-26} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+              <rect x={x - 8} y={-26} width={16} height={52} rx={2} fill="#1b1d20" stroke={tripped ? SL.red : SL.stroke} strokeWidth={SLW} />
+              <path d={`M ${x} -20 l -4 5 l 8 6 l -8 6 l 8 6 l -4 5`} fill="none" stroke={tripped ? SL.red : SL.orange} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+              <line x1={x} y1={26} x2={x} y2={58} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+            </g>
+          ))}
+          <SlLabel text={comp.label} x={-42} y={0} fill={tripped ? SL.red : SL.green} />
+          <SlSub text={tripped ? 'Tripped' : `${set.toFixed(1)} A`} x={38} y={4} fill={tripped ? SL.red : SL.orange} />
+          {!remoteAux && (
+            <g transform="translate(-76 0)">
+              <AuxSymbol label={comp.label} closed={!tripped} />
+            </g>
+          )}
+        </g>
+      );
+    }
+    case 'pushbutton': {
+      const col = PUSH_COLORS[comp.variant] ?? PUSH_COLORS.start;
+      const isNC = comp.variant !== 'start';
+      const closed = isNC ? !pressed : pressed;
+      const name = comp.variant === 'start' ? 'Start' : comp.variant === 'stop' ? 'Stop' : 'E-Stop';
+      return (
+        <g>
+          <rect x={-58} y={-46} width={128} height={92} fill="transparent" />
+          <line x1={0} y1={-44} x2={0} y2={-14} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <SlContactDot x={0} y={-14} />
+          <line x1={0} y1={14} x2={closed ? 0 : 12} y2={closed ? -14 : -12} stroke={closed ? (pressed ? SL.green : SL.stroke) : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={0} y1={14} x2={0} y2={44} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={-14} y1={0} x2={-24} y2={0} stroke={SL.dim} strokeWidth={1.8} />
+          <circle cx={-34} cy={0} r={10.5} fill={pressed ? col.b : '#262a2f'} stroke={col.a} strokeWidth={2.3} />
+          <circle cx={-34} cy={0} r={3.2} fill={col.a} />
+          {pressed && <circle cx={-34} cy={0} r={15} fill="none" stroke={col.a} strokeWidth={1.4} opacity={0.6} />}
+          <SlLabel text={comp.label} x={-56} y={0} />
+          <SlSub text={name} x={22} y={4} />
+        </g>
+      );
+    }
+    case 'lamp': {
+      const c = LAMP_COLORS[comp.variant] ?? '#22c55e';
+      return (
+        <g>
+          <line x1={-44} y1={0} x2={-22} y2={0} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={22} y1={0} x2={44} y2={0} stroke={SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <circle cx={0} cy={0} r={22} fill={lampOn ? c : '#1b1d20'} fillOpacity={lampOn ? 0.35 : 1} stroke={lampOn ? c : SL.stroke} strokeWidth={SLW} filter={lampOn ? 'url(#wbGlow)' : undefined} />
+          <line x1={-10} y1={-10} x2={10} y2={10} stroke={lampOn ? '#fff' : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={10} y1={-10} x2={-10} y2={10} stroke={lampOn ? '#fff' : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <SlLabel text={comp.label} x={-58} y={0} fill={lampOn ? '#86efac' : SL.green} />
+          <SlSub text={lampOn ? 'Lit' : (comp.tag ?? comp.variant)} x={0} y={38} anchor="middle" fill={lampOn ? SL.green : SL.dim} />
+        </g>
+      );
+    }
+    case 'motor': {
+      const on = !!motor?.on;
+      return (
+        <g>
+          {[-24, 0, 24].map((x) => <line key={x} x1={x} y1={-62} x2={x} y2={-32} stroke={on ? SL.green : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />)}
+          <circle cx={0} cy={0} r={34} fill="#1b1d20" stroke={on ? SL.green : SL.stroke} strokeWidth={2.4} filter={on ? 'url(#wbGlow)' : undefined} />
+          <g style={{ animation: on ? 'wbSpin 1.4s linear infinite' : 'none', transformOrigin: 'center', transformBox: 'fill-box' }}>
+            <circle cx={0} cy={0} r={25} fill="none" stroke={on ? '#86efac' : SL.dim} strokeWidth={1.5} strokeDasharray="5 5" />
+          </g>
+          <text x={-4} y={5} textAnchor="middle" fontSize={20} fill={SL.stroke} fontWeight={800}>M</text>
+          <text x={15} y={10} textAnchor="middle" fontSize={9.5} fill={on ? '#86efac' : SL.dim} fontWeight={700}>3~</text>
+          <line x1={0} y1={34} x2={0} y2={60} stroke={SL.green} strokeWidth={SLW} strokeLinecap="round" />
+          <line x1={-10} y1={64} x2={10} y2={64} stroke={SL.green} strokeWidth={2} />
+          <line x1={-6} y1={68} x2={6} y2={68} stroke={SL.green} strokeWidth={2} />
+          <line x1={-3} y1={72} x2={3} y2={72} stroke={SL.green} strokeWidth={2} />
+          <SlLabel text={comp.label} x={-56} y={0} fill={on ? '#86efac' : SL.green} />
+          <SlSub text={comp.tag ?? 'Motor'} x={40} y={2} fill={on ? SL.orange : SL.dim} />
+          <text x={40} y={16} fontSize={8.4} fill={on ? SL.green : SL.dim} fontWeight={700}>{on ? `${Math.round(motor?.rpm ?? 0)} rpm · ${(motor?.current ?? 0).toFixed(1)} A` : 'stopped'}</text>
+        </g>
+      );
+    }
+    case 'fuse': {
+      const blown = !!runtime.fusesBlown[id];
+      return (
+        <g>
+          <line x1={0} y1={-52} x2={0} y2={-26} stroke={blown ? SL.red : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <rect x={-8} y={-26} width={16} height={52} rx={2} fill="#1b1d20" stroke={blown ? SL.red : SL.stroke} strokeWidth={SLW} />
+          {blown
+            ? <path d="M 0 -22 v 16 M 0 20 v -12" stroke={SL.red} strokeWidth={SLW} strokeLinecap="round" />
+            : <line x1={0} y1={-24} x2={0} y2={24} stroke={SL.stroke} strokeWidth={1.8} />}
+          <line x1={0} y1={26} x2={0} y2={52} stroke={blown ? SL.red : SL.stroke} strokeWidth={SLW} strokeLinecap="round" />
+          <SlLabel text={comp.label} x={-24} y={0} fill={blown ? SL.red : SL.green} />
+          <text x={14} y={-28} fontSize={8} fill={blown ? SL.red : SL.dim} fontWeight={700}>{blown ? 'Blown' : `${comp.props.ratedA ?? 2} A`}</text>
+        </g>
+      );
+    }
+    default:
+      return <InstrumentArt comp={comp} solved={solved} wiring={false} />;
+  }
+}
+
 /* ------------------------- animated machine sketches ---------------------- */
 
 function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'crane' | 'lift'; active: boolean; solved: WBSolved }) {
@@ -537,7 +816,7 @@ function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'cra
   const amp = motor ? motor.current.toFixed(1) : '0.0';
   if (kind === 'tank') {
     return (
-      <g transform="translate(96 452)" pointerEvents="none">
+      <g transform="translate(352 512) scale(0.62)" pointerEvents="none">
         <text x={0} y={-10} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">WATER TANK · LEVEL CONTROL</text>
         <rect x={20} y={34} width={150} height={168} rx={12} fill="rgba(12,14,16,.75)" stroke={LA_STROKE} strokeWidth={2.2} />
         <rect x={28} y={active ? 110 : 150} width={134} height={active ? 84 : 44} rx={8} fill="#2f7fbf" opacity={0.55} style={{ transition: 'all .8s ease' }} />
@@ -554,7 +833,7 @@ function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'cra
   }
   if (kind === 'conveyor') {
     return (
-      <g transform="translate(96 470)" pointerEvents="none">
+      <g transform="translate(340 520) scale(0.56)" pointerEvents="none">
         <text x={0} y={-12} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">CONVEYOR · SORTING LINE</text>
         <rect x={14} y={100} width={330} height={44} rx={18} fill="rgba(12,14,16,.8)" stroke={LA_STROKE} strokeWidth={2.2} />
         {[34, 70, 106, 142, 178, 214, 250, 286, 322].map((x) => (
@@ -576,7 +855,7 @@ function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'cra
   }
   if (kind === 'crane') {
     return (
-      <g transform="translate(96 470)" pointerEvents="none">
+      <g transform="translate(350 512) scale(0.62)" pointerEvents="none">
         <text x={0} y={-14} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">OVERHEAD CRANE · A → B</text>
         <path d="M 20 190 V 30 H 350 V 190 M 40 190 H 0 M 330 190 H 370" fill="none" stroke={LA_STROKE} strokeWidth={2.4} strokeLinejoin="round" />
         <line x1={54} y1={190} x2={54} y2={168} stroke={LA_DIM} strokeWidth={2} strokeDasharray="3 3" />
@@ -594,7 +873,7 @@ function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'cra
     );
   }
   return (
-    <g transform="translate(96 460)" pointerEvents="none">
+    <g transform="translate(350 486) scale(0.58)" pointerEvents="none">
       <text x={0} y={-12} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">LIFT · 3 FLOORS</text>
       <rect x={44} y={10} width={180} height={232} rx={6} fill="rgba(12,14,16,.78)" stroke={LA_STROKE} strokeWidth={2.2} />
       {[10, 87, 164].map((y, i) => (
@@ -786,11 +1065,14 @@ function WiringArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; 
 /* --------------------------------- canvas --------------------------------- */
 
 export function WorkbenchCanvas({
-  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, gridOn, zoom, pan, viewW, viewH, svgRef,
-  onCompPointerDown, onTermPointerDown, onWirePointerDown, onTermHover, onBgPointerDown, onBgPointerMove, onBgPointerUp, onWheel,
+  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, gridOn, zoom, pan, viewW, viewH, svgRef, wireDropTerm,
+  onCompPointerDown, onTermPointerDown, onWirePointerDown, onWireGripPointerDown, onWireEndPointerDown, onTermHover, onBgPointerDown, onBgPointerMove, onBgPointerUp, onWheel,
 }: Props) {
   const artMode = view === 'schematic' ? 'schematic' : 'wiring';
-  const byId = new Map(project.components.map((c) => [c.id, c]));
+  const sch = view === 'schematic';
+  // Idle schematics stay grey like a drawing; wires colour in once the circuit is energised.
+  const circuitActive = Object.values(solved.motors).some((m) => m.on) || Object.values(solved.coils).some(Boolean) || Object.values(solved.lamps).some(Boolean);
+  const termPos = (compId: string, term: string) => termPosFor(project, compId, term, view);
   const sorted = selected ? [...project.components].sort((a, b) => (a.id === selected ? 1 : 0) - (b.id === selected ? 1 : 0)) : project.components;
 
   return (
@@ -895,19 +1177,17 @@ export function WorkbenchCanvas({
 
         {/* wires under devices */}
         {project.wires.map((wire) => {
-          const ca = byId.get(wire.from.comp);
-          const cb = byId.get(wire.to.comp);
-          if (!ca || !cb) return null;
-          const a = terminalPos(ca, wire.from.term);
-          const b = terminalPos(cb, wire.to.term);
+          const a = termPos(wire.from.comp, wire.from.term);
+          const b = termPos(wire.to.comp, wire.to.term);
           if (!a || !b) return null;
           const geo = wireGeometry(a, b, wire.bend ?? 0);
-          const state = netState(solved, wire.from.comp, wire.from.term);
+          const rawState = netState(solved, wire.from.comp, wire.from.term);
+          const state = view === 'schematic' && !circuitActive ? 'off' : rawState;
           const col = WIRE_COLORS[wire.color];
           const isSelected = selectedWire === wire.id;
           // Schematic draws in the classroom style: grey idle, red phase, blue neutral.
           const lineStroke = view === 'schematic'
-            ? (state === 'live' ? '#ef5350' : state === 'neutral' ? '#3b82f6' : wire.color === 'pe' ? '#4ade80' : wire.color === 'red' ? '#d1d5db' : '#9aa1a9')
+            ? (state === 'live' ? '#ef5350' : state === 'neutral' ? '#3b82f6' : wire.color === 'pe' ? '#4ade80' : '#aab1b8')
             : col.stroke;
           return (
             <g key={wire.id}>
@@ -916,7 +1196,7 @@ export function WorkbenchCanvas({
               {wire.color === 'pe' && view !== 'schematic' && <path d={geo.d} fill="none" stroke="#facc15" strokeWidth={1.6} strokeDasharray="7 7" strokeLinecap="butt" />}
               {state !== 'off' && (
                 <>
-                  <path d={geo.d} fill="none" stroke={state === 'live' ? '#ef5350' : '#3b82f6'} strokeWidth={view === 'schematic' ? 7 : 10} strokeLinecap="round" opacity={0.18} filter="url(#wbGlow)" />
+                  <path d={geo.d} fill="none" stroke={rawState === 'live' ? '#ef5350' : '#3b82f6'} strokeWidth={view === 'schematic' ? 7 : 10} strokeLinecap="round" opacity={0.18} filter="url(#wbGlow)" />
                   <path d={geo.d} fill="none" stroke="#ffffff" strokeWidth={1.6} strokeLinecap="round" opacity={0.8} strokeDasharray="2 18" className="wb-current-dash" />
                 </>
               )}
@@ -925,13 +1205,13 @@ export function WorkbenchCanvas({
                 d={geo.d}
                 fill="none"
                 stroke="transparent"
-                strokeWidth={16}
-                style={{ cursor: editing ? 'pointer' : 'default', pointerEvents: editing ? 'stroke' : 'none' }}
+                strokeWidth={18}
+                style={{ cursor: editing ? 'pointer' : 'default', pointerEvents: view === 'ar' ? 'none' : 'stroke' }}
                 onPointerDown={(e) => onWirePointerDown(e, wire.id)}
               />
-              {view !== 'ar' && (
+              {view === 'wiring' && (
                 <g transform={`translate(${geo.mid.x} ${geo.mid.y})`} pointerEvents="none">
-                  <rect x={-13} y={-7.5} width={26} height={13} rx={3.5} fill="#1b1d20" stroke={view === 'schematic' ? '#555b62' : col.stroke} strokeOpacity={0.75} strokeWidth={0.8} />
+                  <rect x={-13} y={-7.5} width={26} height={13} rx={3.5} fill="#1b1d20" stroke={col.stroke} strokeOpacity={0.75} strokeWidth={0.8} />
                   <text x={0} y={2.6} textAnchor="middle" fontSize={7} fill="#cdd3da" fontWeight={700} fontFamily="var(--mono)">W{wire.number}</text>
                 </g>
               )}
@@ -941,12 +1221,9 @@ export function WorkbenchCanvas({
 
         {/* live wire being drawn */}
         {wireStart && (() => {
-          const c = byId.get(wireStart.comp);
-          if (!c) return null;
-          const a = terminalPos(c, wireStart.term);
+          const a = termPos(wireStart.comp, wireStart.term);
           if (!a) return null;
-          const targetComp = hoverTerm ? byId.get(hoverTerm.comp) : null;
-          const b = hoverTerm && targetComp ? terminalPos(targetComp, hoverTerm.term) : null;
+          const b = hoverTerm ? termPos(hoverTerm.comp, hoverTerm.term) : null;
           const end = b ?? (hoverWorld ? { x: hoverWorld.x, y: hoverWorld.y, ox: undefined, oy: undefined } : null);
           if (!end) return null;
           const d = wireGeometry(a, end, 0).d;
@@ -957,6 +1234,11 @@ export function WorkbenchCanvas({
             </g>
           );
         })()}
+
+        {/* detached line-art parts: contactor coil / auxiliary contacts, overload 95–96 */}
+        {sch && project.components.map((comp) => (
+          <RemoteSchArt key={`remote-${comp.id}`} project={project} comp={comp} solved={solved} runtime={runtime} />
+        ))}
 
         {/* components */}
         {sorted.map((comp) => {
@@ -973,7 +1255,7 @@ export function WorkbenchCanvas({
                 onPointerDown={(e) => onCompPointerDown(e, comp.id)}
               >
                 {artMode === 'schematic'
-                  ? <SchematicArt comp={comp} solved={solved} runtime={runtime} />
+                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} />
                   : <WiringArt comp={comp} solved={solved} runtime={runtime} />}
               </g>
             </g>
@@ -982,22 +1264,75 @@ export function WorkbenchCanvas({
 
         {/* terminals (upright labels, clickable) */}
         {project.components.map((comp) => {
-          const solvedComp = solved;
-          return terminalDefs(comp).map((local) => {
-            const pos = terminalPos(comp, local.term);
-            if (!pos) return null;
-            const st = netState(solvedComp, comp.id, local.term);
+          const list = sch
+            ? schTerms(project, comp)
+            : terminalDefs(comp).map((d) => {
+                const p = terminalPos(comp, d.term);
+                return p ? { term: d.term, label: d.label, x: p.x, y: p.y, ox: p.ox, oy: p.oy } : null;
+              }).filter(Boolean) as { term: string; label: string; x: number; y: number; ox: number; oy: number }[];
+          return list.map((local) => {
+            const pos = { x: local.x, y: local.y };
+            const rawSt = netState(solved, comp.id, local.term);
+            const st = sch && !circuitActive ? 'off' : rawSt;
             const isHover = hoverTerm?.comp === comp.id && hoverTerm?.term === local.term;
             const isStart = wireStart?.comp === comp.id && wireStart?.term === local.term;
             const probeIdx = probes.findIndex((p) => p.comp === comp.id && p.term === local.term);
+            const remoteSup = sch && comp.kit === 'supply' && !!project.sch?.terms?.[`${comp.id}:${local.term}`];
             const fill = st === 'live' ? '#fde68a' : st === 'neutral' ? '#93c5fd' : '#8fa3b8';
-            const lx = pos.x + pos.ox * (view === 'schematic' ? 14 : 15);
-            const ly = pos.y + pos.oy * (view === 'schematic' ? 14 : 15) + (pos.oy === 0 ? 2.6 : 0);
-            const anchor = pos.ox > 0 ? 'start' : pos.ox < 0 ? 'end' : 'middle';
+            if (sch) {
+              const lx = local.ox !== 0 ? pos.x + local.ox * 12 : pos.x + 6;
+              const ly = local.oy !== 0 ? pos.y + local.oy * 11 + (local.oy < 0 ? -2 : 1) : pos.y + (local.ox < 0 ? 3 : 3);
+              const anchor = local.ox < 0 ? 'end' : 'start';
+              return (
+                <g key={termKey(comp.id, local.term)}>
+                  {remoteSup && local.term === 'PE' && (
+                    <g pointerEvents="none">
+                      <line x1={pos.x} y1={pos.y} x2={pos.x} y2={pos.y + 9} stroke={SL.green} strokeWidth={2} />
+                      <line x1={pos.x - 10} y1={pos.y + 9} x2={pos.x + 10} y2={pos.y + 9} stroke={SL.stroke} strokeWidth={2} />
+                      <line x1={pos.x - 6} y1={pos.y + 13} x2={pos.x + 6} y2={pos.y + 13} stroke={SL.stroke} strokeWidth={2} />
+                      <line x1={pos.x - 3} y1={pos.y + 17} x2={pos.x + 3} y2={pos.y + 17} stroke={SL.stroke} strokeWidth={2} />
+                      <text x={pos.x + 14} y={pos.y + 12} fontSize={10} fill={SL.green} fontWeight={800}>PE</text>
+                    </g>
+                  )}
+                  {remoteSup && (local.term === 'L1' || local.term === 'N') && (
+                    <g pointerEvents="none">
+                      <circle cx={pos.x} cy={pos.y} r={13} fill="#1b1d20" stroke={SL.stroke} strokeWidth={2.2} />
+                      <text x={pos.x} y={pos.y + 3.5} textAnchor="middle" fontSize={10.2} fill={SL.stroke} fontWeight={800}>{local.term}</text>
+                      <text x={pos.x + 19} y={pos.y + 12} fontSize={9.4} fill={SL.green} fontWeight={800}>{local.term}</text>
+                    </g>
+                  )}
+                  {remoteSup && (local.term === 'L2' || local.term === 'L3') && (
+                    <text x={pos.x} y={pos.y - 9} textAnchor="middle" fontSize={9.4} fill={SL.green} fontWeight={800} pointerEvents="none">{local.term}</text>
+                  )}
+                  {!remoteSup && (
+                    <circle cx={pos.x} cy={pos.y} r={3.7} fill={st === 'off' ? '#d7dbe0' : fill} stroke="#1b1d20" strokeWidth={1.2} pointerEvents="none" />
+                  )}
+                  {!remoteSup && (
+                    <text x={lx} y={ly} textAnchor={anchor} fontSize={7.2} fill="#9aa2ab" fontWeight={700} pointerEvents="none">{local.label}</text>
+                  )}
+                  {(isHover || isStart) && <circle cx={pos.x} cy={pos.y} r={12} fill="none" stroke="#5eead4" strokeWidth={1.8} pointerEvents="none" />}
+                  {probeIdx >= 0 && <circle cx={pos.x} cy={pos.y} r={13} fill="none" stroke={probeIdx === 0 ? '#f87171' : '#f1f5f9'} strokeWidth={2.6} pointerEvents="none" />}
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={14}
+                    fill="transparent"
+                    data-term={`${comp.id}:${local.term}`}
+                    style={{ cursor: 'crosshair' }}
+                    onPointerDown={(e) => onTermPointerDown(e, comp.id, local.term)}
+                    onPointerEnter={() => onTermHover({ comp: comp.id, term: local.term })}
+                    onPointerLeave={() => onTermHover(null)}
+                  />
+                </g>
+              );
+            }
+            const lx = pos.x + local.ox * 15;
+            const ly = pos.y + local.oy * 15 + (local.oy === 0 ? 2.6 : 0);
+            const anchor = local.ox > 0 ? 'start' : local.ox < 0 ? 'end' : 'middle';
             return (
               <g key={termKey(comp.id, local.term)}>
-                {st !== 'off' && <circle cx={pos.x} cy={pos.y} r={view === 'schematic' ? 7 : 8.5} fill={fill} opacity={0.22} />}
-                <circle cx={pos.x} cy={pos.y} r={view === 'schematic' ? 4.2 : 5} fill="#0a1522" stroke={fill} strokeWidth={2} pointerEvents="none" />
+                {st !== 'off' && <circle cx={pos.x} cy={pos.y} r={8.5} fill={fill} opacity={0.22} />}
+                <circle cx={pos.x} cy={pos.y} r={5} fill="#0a1522" stroke={fill} strokeWidth={2} pointerEvents="none" />
                 {(isHover || isStart) && <circle cx={pos.x} cy={pos.y} r={10} fill="none" stroke="#5eead4" strokeWidth={1.8} pointerEvents="none" />}
                 {probeIdx >= 0 && <circle cx={pos.x} cy={pos.y} r={11} fill="none" stroke={probeIdx === 0 ? '#f87171' : '#f1f5f9'} strokeWidth={2.6} pointerEvents="none" />}
                 {view !== 'ar' && (
@@ -1006,7 +1341,7 @@ export function WorkbenchCanvas({
                 <circle
                   cx={pos.x}
                   cy={pos.y}
-                  r={11}
+                  r={13}
                   fill="transparent"
                   data-term={`${comp.id}:${local.term}`}
                   style={{ cursor: 'crosshair' }}
@@ -1018,6 +1353,25 @@ export function WorkbenchCanvas({
             );
           });
         })}
+
+        {/* selected wire handles: grip in the middle + two ends to move */}
+        {selectedWire && (() => {
+          const wire = project.wires.find((w) => w.id === selectedWire);
+          if (!wire) return null;
+          const a = termPos(wire.from.comp, wire.from.term);
+          const b = termPos(wire.to.comp, wire.to.term);
+          if (!a || !b) return null;
+          const geo = wireGeometry(a, b, wire.bend ?? 0);
+          const drop = wireDropTerm ? termPos(wireDropTerm.comp, wireDropTerm.term) : null;
+          return (
+            <g>
+              <circle cx={geo.mid.x} cy={geo.mid.y} r={9.5} fill="#5eead4" stroke="#0b1a1c" strokeWidth={2.4} style={{ cursor: 'grab' }} onPointerDown={(e) => onWireGripPointerDown(e, wire.id)} />
+              <circle cx={a.x} cy={a.y} r={7.5} fill="#11161b" stroke="#5eead4" strokeWidth={2.4} style={{ cursor: 'crosshair' }} onPointerDown={(e) => onWireEndPointerDown(e, wire.id, 'from')} />
+              <circle cx={b.x} cy={b.y} r={7.5} fill="#11161b" stroke="#5eead4" strokeWidth={2.4} style={{ cursor: 'crosshair' }} onPointerDown={(e) => onWireEndPointerDown(e, wire.id, 'to')} />
+              {drop && <circle cx={drop.x} cy={drop.y} r={14} fill="none" stroke="#5eead4" strokeWidth={2.6} className="wb-drop-ring" />}
+            </g>
+          );
+        })()}
       </g>
     </svg>
   );

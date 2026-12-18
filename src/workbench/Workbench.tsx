@@ -7,7 +7,6 @@ import {
   CircuitBoard,
   Copy,
   Download,
-  Eye,
   FolderOpen,
   Gauge,
   Grid3X3,
@@ -24,7 +23,6 @@ import {
   Smartphone,
   Square,
   Trash2,
-  TriangleAlert,
   Undo2,
   Upload,
   Volume2,
@@ -64,6 +62,7 @@ import {
 } from './model';
 import { WorkbenchCanvas } from './Canvas';
 import { ClampMeter, LogicAnalyzer, Multimeter, Oscilloscope, meterReading, type MeterMode } from './Instruments';
+import { nearestTerm, schTerms, termPosFor } from './schematic';
 import { runDrc } from './drc';
 import { ensureAudio, playSound, setSoundEnabled, type SoundName } from './sound';
 import { cloudSet } from '../lib/progress';
@@ -92,7 +91,17 @@ interface WBLog {
 type DragState =
   | { kind: 'pan'; sx: number; sy: number; px: number; py: number }
   | { kind: 'comp'; id: string; dx: number; dy: number; moved: boolean }
+  | { kind: 'wire-bend'; id: string; wx: number; wy: number; bend0: number; vertical: boolean; armed: boolean }
+  | { kind: 'wire-end'; id: string; end: 'from' | 'to' }
   | null;
+
+/** Removes detached schematic symbols/terminals of a deleted component. */
+function stripSchFor(project: WBProject, compId: string): WBProject {
+  if (!project.sch) return project;
+  const terms = project.sch.terms ? Object.fromEntries(Object.entries(project.sch.terms).filter(([k]) => !k.startsWith(`${compId}:`))) : undefined;
+  const parts = project.sch.parts ? Object.fromEntries(Object.entries(project.sch.parts).filter(([k]) => !k.startsWith(`${compId}:`))) : undefined;
+  return { ...project, sch: { terms, parts } };
+}
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const snap = (v: number) => Math.round(v / 10) * 10;
@@ -135,7 +144,31 @@ function sanitizeProject(raw: WBProject): WBProject {
       color: (Object.keys(WIRE_COLORS) as WireColorKey[]).includes(w.color) ? w.color : 'red',
     }));
   const template = ['dol', 'jog', 'dol-lamp', 'custom'].includes(raw.template) ? raw.template : 'custom';
-  return { name: raw.name || 'Untitled circuit', template, components, wires };
+  const sch = raw.sch && typeof raw.sch === 'object'
+    ? {
+        terms: raw.sch.terms && typeof raw.sch.terms === 'object' ? raw.sch.terms : undefined,
+        parts: raw.sch.parts && typeof raw.sch.parts === 'object' ? raw.sch.parts : undefined,
+      }
+    : undefined;
+  const machine = ['tank', 'conveyor', 'crane', 'lift'].includes(String(raw.machine)) ? raw.machine : undefined;
+  let out: WBProject = { name: raw.name || 'Untitled circuit', template, components, wires, sch, machine, note: typeof raw.note === 'string' ? raw.note : undefined };
+  // Upgrade old saved starter circuits to the reference two-column schematic layout.
+  const starterIds = ['sup', 'q1', 'km1', 'f1', 'm1', 'fu2', 'sb1', 'sb2'];
+  if (!raw.sch && starterIds.every((id) => components.some((c) => c.id === id))) {
+    const hasSeal = raw.wires.some((w) => {
+      const a = w.from; const b = w.to;
+      return a && b && ((a.comp === 'km1' && a.term === '14' && b.comp === 'km1' && b.term === 'A1') || (b.comp === 'km1' && b.term === '14' && a.comp === 'km1' && a.term === 'A1'));
+    });
+    const tpl: TemplateKey = components.some((c) => c.id === 'hl1') ? 'dol-lamp' : hasSeal ? 'dol' : 'jog';
+    const ref = starterProject(tpl);
+    const upgraded = components.map((c) => {
+      const r = ref.components.find((x) => x.id === c.id);
+      if (!r) return c;
+      return { ...c, label: r.label, tag: c.tag ?? r.tag, x: r.x, y: r.y, rotation: 0 };
+    });
+    out = { ...out, components: upgraded, sch: ref.sch };
+  }
+  return out;
 }
 
 function pruneWires(p: WBProject): WBProject {
@@ -251,13 +284,14 @@ export function Workbench({
   const simSpeedRef = useRef(1);
   const [instrumentId, setInstrumentId] = useState<string | null>(null);
   const [libQuery, setLibQuery] = useState('');
-  const [mobileLibOpen, setMobileLibOpen] = useState(false);
+  const [mobileLibOpen, setMobileLibOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1020);
   const [libCat, setLibCat] = useState('power');
   const [sideTab, setSideTab] = useState<SideTab>('props');
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedWire, setSelectedWire] = useState<string | null>(null);
   const [wireColor, setWireColor] = useState<WireColorKey>('red');
   const [wireStart, setWireStart] = useState<WBTerminal | null>(null);
+  const [wireDrop, setWireDrop] = useState<WBTerminal | null>(null);
   const [hoverTerm, setHoverTerm] = useState<WBTerminal | null>(null);
   const [hoverWorld, setHoverWorld] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -617,7 +651,7 @@ export function Workbench({
     const cx = vx ?? dims.w / 2;
     const cy = vy ?? dims.h / 2;
     setZoom((z) => {
-      const next = clamp(Math.round(z * factor * 100) / 100, 0.2, 2.2);
+      const next = clamp(Math.round(z * factor * 100) / 100, 0.2, 4.4);
       const ratio = next / z;
       setPan((p) => ({ x: cx - (cx - p.x) * ratio, y: cy - (cy - p.y) * ratio }));
       return next;
@@ -627,7 +661,7 @@ export function Workbench({
   const setZoomTo = useCallback((value: number) => {
     const dims = VIEW_DIMS[orientation];
     setZoom((z) => {
-      const next = clamp(value, 0.2, 2.2);
+      const next = clamp(value, 0.2, 4.4);
       const ratio = next / z;
       setPan((p) => ({ x: dims.w / 2 - (dims.w / 2 - p.x) * ratio, y: dims.h / 2 - (dims.h / 2 - p.y) * ratio }));
       return next;
@@ -652,13 +686,23 @@ export function Workbench({
       minY = Math.min(minY, c.y - spec.h / 2);
       maxY = Math.max(maxY, c.y + spec.h / 2);
     }
-    const pad = 60;
+    if (view === 'schematic') {
+      for (const c of proj.components) {
+        for (const t of schTerms(proj, c)) {
+          minX = Math.min(minX, t.x - 18);
+          maxX = Math.max(maxX, t.x + 18);
+          minY = Math.min(minY, t.y - 14);
+          maxY = Math.max(maxY, t.y + 14);
+        }
+      }
+    }
+    const pad = 46;
     const bw = maxX - minX + pad * 2;
     const bh = maxY - minY + pad * 2;
-    const z = clamp(Math.round(Math.min(dims.w / bw, dims.h / bh) * 100) / 100, 0.2, 2.2);
+    const z = clamp(Math.round(Math.min(dims.w / bw, dims.h / bh) * 100) / 100, 0.2, 4.4);
     setZoom(z);
     setPan({ x: (dims.w - bw * z) / 2 - (minX - pad) * z, y: (dims.h - bh * z) / 2 - (minY - pad) * z });
-  }, [orientation]);
+  }, [orientation, view]);
 
   const resetView = () => {
     fitFor(projectRef.current, orientation);
@@ -715,18 +759,6 @@ export function Workbench({
       }, ms);
     }
   }, [updateRuntime]);
-
-  const pressVariant = useCallback((variant: 'start' | 'stop' | 'estop') => {
-    const comps = projectRef.current.components.filter((c) => c.kit === 'pushbutton' && c.variant === variant);
-    if (comps.length === 0) {
-      notify(`No ${variant === 'estop' ? 'E-STOP' : variant.toUpperCase()} button in this circuit`);
-      return;
-    }
-    ensureAudio();
-    playSound('click');
-    comps.forEach((c) => pressFor(c.id, variant === 'estop' ? 0 : 170));
-    if (variant === 'estop') addLog('warn', `E-STOP ${shortName(comps[0].label)} pressed — NC contact 1–2 opens and latches.`);
-  }, [addLog, notify, pressFor]);
 
   const injectFault = (kind: FaultKind) => {
     ensureAudio();
@@ -876,7 +908,7 @@ export function Workbench({
   const deleteSelected = useCallback(() => {
     if (selected) {
       const comp = projectRef.current.components.find((c) => c.id === selected);
-      commit((p) => pruneWires({ ...p, template: 'custom', components: p.components.filter((c) => c.id !== selected) }));
+      commit((p) => stripSchFor(pruneWires({ ...p, template: 'custom', components: p.components.filter((c) => c.id !== selected) }), selected));
       addLog('info', `Deleted ${comp ? shortName(comp.label) : 'part'} and its wires.`);
       notify(comp ? `${shortName(comp.label)} deleted` : 'Part deleted');
       setSelected(null);
@@ -1006,6 +1038,33 @@ export function Workbench({
       playSound('click');
       return;
     }
+    // Circuit buttons work in every mode: tap them on the schematic itself.
+    if (comp.kit === 'pushbutton') {
+      ensureAudio();
+      playSound('click');
+      if (comp.variant === 'estop') {
+        const on = !runtimeRef.current.pressed[comp.id];
+        updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [comp.id]: on } }));
+        addLog(on ? 'warn' : 'info', on ? `E-STOP ${shortName(comp.label)} pressed — NC contact opens and latches.` : `E-STOP ${shortName(comp.label)} released.`);
+      } else {
+        pressFor(comp.id, 260);
+      }
+    } else if (mode !== 'edit') {
+      if (comp.kit === 'mcb') {
+        const open = !runtimeRef.current.mcbOpen[comp.id];
+        updateRuntime((r) => ({ ...r, mcbOpen: { ...r.mcbOpen, [comp.id]: open } }));
+        addLog(open ? 'warn' : 'ok', `MCB ${shortName(comp.label)} ${open ? 'switched OFF / opened' : 'closed / reset'}.`);
+        playSound(open ? 'trip' : 'ok');
+      } else if (comp.kit === 'overload' && runtimeRef.current.overloadTripped[comp.id]) {
+        updateRuntime((r) => ({ ...r, overloadTripped: { ...r.overloadTripped, [comp.id]: false } }));
+        addLog('ok', `Overload ${shortName(comp.label)} reset.`);
+        playSound('click');
+      } else if (comp.kit === 'contactor' && runtimeRef.current.contactorTripped[comp.id]) {
+        updateRuntime((r) => ({ ...r, contactorTripped: { ...r.contactorTripped, [comp.id]: false } }));
+        addLog('ok', `Contactor ${shortName(comp.label)} reset.`);
+        playSound('click');
+      }
+    }
     if (mode === 'edit') {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -1013,11 +1072,6 @@ export function Workbench({
       dragRef.current = { kind: 'comp', id, dx: comp.x - w.x, dy: comp.y - w.y, moved: false };
       historyArmed.current = false;
       try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* no capture */ }
-    } else if (comp.kit === 'pushbutton') {
-      ensureAudio();
-      playSound('click');
-      pressFor(comp.id, comp.variant === 'estop' ? 0 : 160);
-      if (comp.variant === 'estop') addLog('warn', `E-STOP ${shortName(comp.label)} pressed — NC contact opens and latches.`);
     }
   };
 
@@ -1027,8 +1081,8 @@ export function Workbench({
     const point: WBTerminal = { comp: compId, term };
     const sameAsFirst = (p: WBTerminal | undefined) => !!p && p.comp === compId && p.term === term;
 
-    // Probe mode: always in Run/View, or in Edit after selecting a meter range.
-    if (mode !== 'edit' || probePick) {
+    // Probe mode: after picking a meter range.
+    if (probePick) {
       let next: WBTerminal[];
       if (probes.length === 0) next = [point];
       else if (probes.length === 1) next = sameAsFirst(probes[0]) ? probes : [probes[0], point];
@@ -1081,14 +1135,55 @@ export function Workbench({
     playSound('ok');
   };
 
+  const startWireDrag = (e: ReactPointerEvent, id: string) => {
+    const wire = projectRef.current.wires.find((w) => w.id === id);
+    if (!wire) return;
+    const a = termPosFor(projectRef.current, wire.from.comp, wire.from.term, viewRef.current);
+    const b = termPosFor(projectRef.current, wire.to.comp, wire.to.term, viewRef.current);
+    const bothVert = !!a && !!b && Math.abs(a.oy) >= Math.abs(a.ox) && Math.abs(b.oy) >= Math.abs(b.ox);
+    const alignedV = !!a && !!b && Math.abs(a.x - b.x) < 1;
+    const alignedH = !!a && !!b && Math.abs(a.y - b.y) < 1;
+    // Straight aligned wires bend sideways (dx); offset channels bend along their axis.
+    const vertical = alignedV ? false : alignedH ? true : bothVert;
+    const w = clientToWorld(e.clientX, e.clientY);
+    dragRef.current = { kind: 'wire-bend', id, wx: w.x, wy: w.y, bend0: wire.bend ?? 0, vertical, armed: false };
+    historyArmed.current = false;
+    try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* no capture */ }
+  };
+
   const handleWirePointerDown = (e: ReactPointerEvent, id: string) => {
-    if (mode !== 'edit') return;
+    if (viewRef.current === 'ar') return;
     e.stopPropagation();
     e.preventDefault();
     setSelectedWire(id);
     setSelected(null);
     setWireStart(null);
     setSideTab('props');
+    startWireDrag(e, id);
+    playSound('click');
+  };
+
+  const handleWireGripPointerDown = (e: ReactPointerEvent, id: string) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedWire(id);
+    setSelected(null);
+    setWireStart(null);
+    setSideTab('props');
+    startWireDrag(e, id);
+    playSound('click');
+  };
+
+  const handleWireEndPointerDown = (e: ReactPointerEvent, id: string, end: 'from' | 'to') => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedWire(id);
+    setSelected(null);
+    setWireStart(null);
+    setSideTab('props');
+    setWireDrop(null);
+    dragRef.current = { kind: 'wire-end', id, end };
+    try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* no capture */ }
     playSound('click');
   };
 
@@ -1124,7 +1219,7 @@ export function Workbench({
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
       const start = pinchRef.current;
-      const nextZoom = clamp(Math.round(start.zoom * (dist / start.dist) * 100) / 100, 0.2, 2.2);
+      const nextZoom = clamp(Math.round(start.zoom * (dist / start.dist) * 100) / 100, 0.2, 4.4);
       const worldX = (start.midView.x - start.pan.x) / start.zoom;
       const worldY = (start.midView.y - start.pan.y) / start.zoom;
       setZoom(nextZoom);
@@ -1137,6 +1232,27 @@ export function Workbench({
       const startView = clientToView(drag.sx, drag.sy);
       const nowView = clientToView(e.clientX, e.clientY);
       setPan({ x: drag.px + (nowView.x - startView.x), y: drag.py + (nowView.y - startView.y) });
+    } else if (drag.kind === 'wire-bend') {
+      const w = clientToWorld(e.clientX, e.clientY);
+      const dx = w.x - drag.wx;
+      const dy = w.y - drag.wy;
+      if (Math.abs(dx) + Math.abs(dy) < 2 / zoom) return;
+      if (!drag.armed) {
+        pastRef.current = [...pastRef.current.slice(-59), projectRef.current];
+        futureRef.current = [];
+        bumpHist();
+        historyArmed.current = true;
+        drag.armed = true;
+      }
+      const nextBend = clamp(Math.round(drag.bend0 + (drag.vertical ? dy : dx)), -360, 360);
+      live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === drag.id ? { ...w, bend: nextBend } : w)) }));
+    } else if (drag.kind === 'wire-end') {
+      const w = clientToWorld(e.clientX, e.clientY);
+      const wire = projectRef.current.wires.find((x) => x.id === drag.id);
+      if (!wire) return;
+      const other = drag.end === 'from' ? wire.to : wire.from;
+      const hit = nearestTerm(projectRef.current, viewRef.current, w.x, w.y, 34 / Math.max(0.6, zoom), other);
+      setWireDrop(hit);
     } else {
       const w = clientToWorld(e.clientX, e.clientY);
       const nx = clamp(snap(w.x + drag.dx), 70, 1130);
@@ -1150,17 +1266,52 @@ export function Workbench({
         historyArmed.current = true;
         drag.moved = true;
       }
-      live((p) => ({
-        ...p,
-        template: 'custom',
-        components: p.components.map((c) => (c.id === drag.id ? { ...c, x: nx, y: ny } : c)),
-      }));
+      const mx = nx - cur.x;
+      const my = ny - cur.y;
+      live((p) => {
+        let sch = p.sch;
+        if (sch) {
+          const terms = { ...(sch.terms ?? {}) };
+          const parts = { ...(sch.parts ?? {}) };
+          for (const [k, v] of Object.entries(terms)) if (k.startsWith(`${drag.id}:`)) terms[k] = { x: v.x + mx, y: v.y + my };
+          for (const [k, v] of Object.entries(parts)) if (k.startsWith(`${drag.id}:`)) parts[k] = { x: v.x + mx, y: v.y + my };
+          sch = { terms, parts };
+        }
+        return {
+          ...p,
+          template: 'custom',
+          sch,
+          components: p.components.map((c) => (c.id === drag.id ? { ...c, x: nx, y: ny } : c)),
+        };
+      });
     }
   };
 
   const handleBgPointerUp = (e: ReactPointerEvent) => {
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
+    const drag = dragRef.current;
+    if (drag?.kind === 'wire-end') {
+      const wire = projectRef.current.wires.find((w) => w.id === drag.id);
+      const target = wireDrop;
+      if (wire && target) {
+        const other = drag.end === 'from' ? wire.to : wire.from;
+        if (target.comp !== other.comp || target.term !== other.term) {
+          const nextFrom = drag.end === 'from' ? target : wire.from;
+          const nextTo = drag.end === 'to' ? target : wire.to;
+          const dup = projectRef.current.wires.some((w) => w.id !== wire.id && ((w.from.comp === nextFrom.comp && w.from.term === nextFrom.term && w.to.comp === nextTo.comp && w.to.term === nextTo.term) || (w.to.comp === nextFrom.comp && w.to.term === nextFrom.term && w.from.comp === nextTo.comp && w.from.term === nextTo.term)));
+          if (dup) {
+            notify('Those terminals are already linked by another wire');
+          } else {
+            commit((p) => ({ ...p, template: 'custom', wires: p.wires.map((w) => (w.id === wire.id ? { ...w, from: { ...nextFrom }, to: { ...nextTo }, bend: 0 } : w)) }));
+            addLog('wire', `Wire W${wire.number} moved: ${wireName(projectRef.current, nextFrom)} → ${wireName(projectRef.current, nextTo)}.`);
+            notify(`W${wire.number} reconnected`);
+            playSound('ok');
+          }
+        }
+      }
+      setWireDrop(null);
+    }
     dragRef.current = null;
     historyArmed.current = false;
     try { svgRef.current?.releasePointerCapture(e.pointerId); } catch { /* no capture */ }
@@ -1284,7 +1435,6 @@ export function Workbench({
   const activeComp = selected ? project.components.find((c) => c.id === selected) ?? null : null;
   const activeWire = selectedWire ? project.wires.find((w) => w.id === selectedWire) ?? null : null;
   const compCount = project.components.length;
-  const coilCount = Object.values(solved.coils).filter(Boolean).length;
   const motorList = Object.values(solved.motors);
   const anyMotor = motorList.some((m) => m.on);
   const totalCurrent = motorList.reduce((s, m) => s + (m.on ? m.current : 0), 0);
@@ -1293,9 +1443,8 @@ export function Workbench({
     + Object.values(runtime.overloadTripped).filter(Boolean).length
     + Object.values(runtime.contactorTripped).filter(Boolean).length
     + Object.values(runtime.fusesBlown).filter(Boolean).length;
-  const hasStart = project.components.some((c) => c.kit === 'pushbutton' && c.variant === 'start');
-  const hasStop = project.components.some((c) => c.kit === 'pushbutton' && c.variant === 'stop');
-  const hasEstop = project.components.some((c) => c.kit === 'pushbutton' && c.variant === 'estop');
+  const running = mode === 'run';
+  const runClock = `${Math.floor(clock / 60).toString().padStart(2, '0')}:${Math.floor(clock % 60).toString().padStart(2, '0')}`;
   const hasOverload = project.components.some((c) => c.kit === 'overload');
   const hasFuse = project.components.some((c) => c.kit === 'fuse');
   const probeBeep = meterMode === 'cont' && meterReading(project, solved, probes, meterMode).continuity;
@@ -1323,9 +1472,8 @@ export function Workbench({
         <div className="wb-head-title">
           <span className="wb-logo"><PencilLine size={18} /></span>
           <div className="min-w-0">
-            <span className="wb-kicker">CIRCUIT STUDIO · EDITOR</span>
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="truncate">Circuit Studio</h1>
+            <span className="wb-kicker">CIRCUIT STUDIO</span>
+            <div className="wb-title-row">
               <input
                 className="wb-project-name"
                 value={project.name}
@@ -1334,38 +1482,28 @@ export function Workbench({
                 placeholder="Untitled circuit"
                 maxLength={48}
               />
+              <span className={`wb-head-sub ${running ? 'run' : ''}`}><i />{running ? `Running · ${runClock}` : loadRequest.kind === 'example' ? 'Example circuit' : savedAt ? `Saved ${savedAt}` : 'Draft'}</span>
             </div>
           </div>
         </div>
         <div className="wb-head-actions">
           <button type="button" className="wb-head-btn primary" onClick={saveToProjects} title="Save to My Projects and sync"><Download size={15} /><span>Save project</span></button>
           <button type="button" className="wb-head-btn" onClick={() => loadTemplate('blank')} title="New blank sheet"><BookOpen size={15} /><span>New blank</span></button>
-          {onOpenExamples && <button type="button" className="wb-head-btn" onClick={onOpenExamples} title="Load an example"><BookOpen size={15} /><span>Examples</span></button>}
-          {onOpenProjects && <button type="button" className="wb-head-btn" onClick={onOpenProjects} title="Open My Projects"><FolderOpen size={15} /><span>Projects</span></button>}
-          <button type="button" className="wb-head-btn" onClick={exportFile} title="Export project file (.voltlab.json)"><Download size={15} /><span>Export</span></button>
-          <button type="button" className="wb-head-btn" onClick={() => fileInputRef.current?.click()} title="Import project file"><Upload size={15} /><span>Import</span></button>
+          {onOpenExamples && <button type="button" className="wb-head-btn wb-hide-sm" onClick={onOpenExamples} title="Load an example"><BookOpen size={15} /><span>Examples</span></button>}
+          {onOpenProjects && <button type="button" className="wb-head-btn wb-hide-sm" onClick={onOpenProjects} title="Open My Projects"><FolderOpen size={15} /><span>Projects</span></button>}
+          <button type="button" className="wb-head-btn wb-hide-sm" onClick={exportFile} title="Export project file (.voltlab.json)"><Download size={15} /><span>Export</span></button>
+          <button type="button" className="wb-head-btn wb-hide-sm" onClick={() => fileInputRef.current?.click()} title="Import project file"><Upload size={15} /><span>Import</span></button>
           <input ref={fileInputRef} type="file" accept=".json,application/json" className="wb-hidden-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) loadFile(f); e.target.value = ''; }} />
           <div className="wb-head-sep" />
           <button type="button" className="wb-head-icon" onClick={undo} disabled={pastRef.current.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={16} /></button>
           <button type="button" className="wb-head-icon" onClick={redo} disabled={futureRef.current.length === 0} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><Redo2 size={16} /></button>
-          <button type="button" className="wb-head-icon" onClick={toggleSound} title={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-label={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-pressed={soundOn}>{soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
-          <button type="button" className="wb-head-icon" onClick={() => void toggleFullscreen()} title="Fullscreen" aria-label="Fullscreen">{isFs ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+          <button type="button" className="wb-head-icon wb-hide-sm" onClick={toggleSound} title={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-label={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-pressed={soundOn}>{soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
+          <button type="button" className="wb-head-icon wb-hide-sm" onClick={() => void toggleFullscreen()} title="Fullscreen" aria-label="Fullscreen">{isFs ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+          <button type="button" className={`wb-run-btn ${running ? 'running' : ''}`} onClick={() => changeMode(running ? 'edit' : 'run')} title={running ? 'Stop simulation' : 'Run simulation'}>
+            {running ? <><Square size={14} /> Stop</> : <><Play size={14} /> Run</>}
+          </button>
         </div>
       </header>
-
-      <div className="wb-modebar">
-        <div className="wb-modes" role="group" aria-label="Workbench mode">
-          <button type="button" className={mode === 'run' ? 'on run' : ''} onClick={() => changeMode('run')}><Play size={14} /> Run</button>
-          <button type="button" className={mode === 'edit' ? 'on edit' : ''} onClick={() => changeMode('edit')}><PencilLine size={14} /> Edit</button>
-          <button type="button" className={mode === 'view' ? 'on view' : ''} onClick={() => changeMode('view')}><Eye size={14} /> View</button>
-        </div>
-        <p className="wb-mode-hint">
-          {mode === 'run' && <><b>Run:</b> press switches on the diagram or use the operator bar. Connections are locked.</>}
-          {mode === 'edit' && <><b>Edit:</b> drag parts, tap two terminals to draw a wire, and change values. Use the operator bar to run.</>}
-          {mode === 'view' && <><b>View:</b> inspect like a picture. Press switches and attach probes, but nothing can move.</>}
-        </p>
-        <span className="wb-autosave"><i />{savedAt ? `Auto-saved ${savedAt}` : 'Auto-save on'}</span>
-      </div>
 
       {toast && <div className="wb-toast" role="status">{toast}</div>}
 
@@ -1437,7 +1575,7 @@ export function Workbench({
               </div>
               <div className="wb-zoom-tools">
                 <button type="button" className="wb-tool-btn" onClick={() => zoomAt(0.9)} title="Zoom out" aria-label="Zoom out"><ZoomOut size={15} /></button>
-                <input type="range" className="wb-zoom-range" min={0.2} max={2.2} step={0.05} value={zoom} onChange={(e) => setZoomTo(Number(e.target.value))} aria-label="Zoom percent" />
+                <input type="range" className="wb-zoom-range" min={0.2} max={4.4} step={0.05} value={zoom} onChange={(e) => setZoomTo(Number(e.target.value))} aria-label="Zoom percent" />
                 <span>{Math.round(zoom * 100)}%</span>
                 <button type="button" className="wb-tool-btn" onClick={() => zoomAt(1.1)} title="Zoom in" aria-label="Zoom in"><ZoomIn size={15} /></button>
                 <button type="button" className="wb-tool-btn" onClick={resetView} title="Fit circuit to view" aria-label="Fit view"><Maximize2 size={14} /></button>
@@ -1466,17 +1604,13 @@ export function Workbench({
 
           <div className="wb-hintbar">
             <span className="wb-hint-main">
-              {probePick || (mode !== 'edit' && probes.length === 1)
+              {probePick || probes.length === 1
                 ? <><Camera size={13} /> Probe mode: tap two terminals with the RED and BLACK probes.</>
                 : wireStart
                   ? <>Wire started at <b>{wireStart.term}</b> — tap a second terminal to finish, or press Esc to cancel.</>
-                  : mode === 'edit'
-                    ? <>Tap a terminal to start a wire. Drag empty space to pan. Press <kbd>R</kbd> to rotate, <kbd>Del</kbd> to delete.</>
-                    : mode === 'run'
-                      ? <>Tap START, STOP or E-STOP on the diagram. Drag empty space to pan.</>
-                      : <>Read-only connections. Tap a pushbutton to operate it, or tap terminals to probe.</>}
+                  : <>Tap terminals to wire. Drag a wire or its round grip to bend it. Tap Start/Stop on the diagram to run. Press <kbd>R</kbd> to rotate, <kbd>Del</kbd> to delete.</>}
             </span>
-            <span className="wb-hint-side">{mode === 'edit' && probePick && <button type="button" className="wb-mini-btn" onClick={() => setProbePick(false)}>Cancel probe</button>} Wheel / pinch zooms 20–220% · drag to pan</span>
+            <span className="wb-hint-side">{probePick && <button type="button" className="wb-mini-btn" onClick={() => setProbePick(false)}>Cancel probe</button>} Wheel / pinch zooms 20–440% · drag to pan</span>
           </div>
 
           <div className={`wb-stage wb-stage-${view} ${orientation === 'portrait' ? 'wb-stage-portrait' : 'wb-stage-landscape'}`}>
@@ -1519,59 +1653,29 @@ export function Workbench({
                 onCompPointerDown={handleCompPointerDown}
                 onTermPointerDown={handleTermPointerDown}
                 onWirePointerDown={handleWirePointerDown}
+                onWireGripPointerDown={handleWireGripPointerDown}
+                onWireEndPointerDown={handleWireEndPointerDown}
                 onTermHover={setHoverTerm}
                 onBgPointerDown={handleBgPointerDown}
                 onBgPointerMove={handleBgPointerMove}
                 onBgPointerUp={handleBgPointerUp}
                 onWheel={handleWheel}
+                wireDropTerm={wireDrop}
               />
+              {activeWire && (
+                <div className="wb-wirebar" role="status">
+                  <span><b>W{activeWire.number}</b> · Drag the wire or its round grip to bend it. Drag an end onto another terminal to move it.</span>
+                  <button type="button" className="wb-mini-btn" onClick={() => { commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bend: 0 } : w)) })); playSound('click'); }}>Straighten</button>
+                  <button type="button" className="wb-mini-btn danger" onClick={() => deleteWire(activeWire.id)}>Delete</button>
+                </div>
+              )}
               {compCount === 0 && (
                 <div className="wb-empty">
                   <Box size={26} />
                   <b>Blank sheet</b>
-                  <span>Add parts from the component library on the left. Tap a part to place it, or drag it onto the sheet.</span>
+                  <span>Add a supply first, then parts from the library below. Tap a part to place it. Tap two terminals to draw a wire.</span>
                 </div>
               )}
-            </div>
-          </div>
-
-          <div className="wb-opbar" aria-label="Operator controls">
-            <div className="wb-op-buttons">
-              <button type="button" className="wb-op start" disabled={!hasStart} onClick={() => pressVariant('start')}><Play size={16} /> START</button>
-              <button type="button" className="wb-op stop" disabled={!hasStop} onClick={() => pressVariant('stop')}><Square size={14} /> STOP</button>
-              <button type="button" className="wb-op estop" disabled={!hasEstop} onClick={() => pressVariant('estop')}><TriangleAlert size={15} /> E-STOP</button>
-              <button type="button" className="wb-op trip" onClick={() => { if (hasOverload) injectFault('overload'); else if (hasFuse) injectFault('fuse'); else injectFault('short'); }}><TriangleAlert size={15} /> TRIP</button>
-              <button type="button" className="wb-op reset" onClick={resetAll}><RotateCcw size={14} /> RESET</button>
-            </div>
-            <div className="wb-op-leds" aria-live="polite">
-              <span className={anyMotor ? 'on green' : ''}><i />RUN</span>
-              <span className={coilCount > 0 ? 'on teal' : ''}><i />COIL {coilCount > 0 ? `${coilCount} ON` : 'OFF'}</span>
-              <span className={anyMotor ? 'on amber' : ''}><i />{fmtAmp(totalCurrent)}</span>
-              <span className={faultCount > 0 ? 'on red' : ''}><i />{faultCount > 0 ? `${faultCount} FAULT${faultCount > 1 ? 'S' : ''}` : 'HEALTHY'}</span>
-            </div>
-          </div>
-
-          <div className="wb-analog">
-            <label className="wb-slider supply">
-              <span>Supply voltage <small>analog</small></span>
-              <input type="range" min={360} max={450} step={5} value={settings.supplyV} onChange={(e) => setSettingsBoth({ ...settingsRef.current, supplyV: Number(e.target.value) })} aria-label="Supply voltage" />
-              <b>{settings.supplyV} V{runtime.overvoltage ? ' ×1.15' : ''}</b>
-            </label>
-            <label className="wb-slider load">
-              <span>Load torque <small>0–250% FLA</small></span>
-              <input type="range" min={0} max={2.5} step={0.05} value={settings.loadPct} onChange={(e) => setSettingsBoth({ ...settingsRef.current, loadPct: Number(e.target.value) })} aria-label="Motor load" />
-              <b>{Math.round(settings.loadPct * 100)}% · {fmtAmp(totalCurrent)}</b>
-            </label>
-            <button type="button" className="wb-mini-btn" onClick={() => { setSettingsBoth(DEFAULT_SETTINGS); notify('Analog values set to nominal'); playSound('click'); }}>Nominal</button>
-          </div>
-
-          <div className="wb-inst-strip">
-            <span><Gauge size={13} /> Instruments are parts now. Add a <b>DMM</b>, <b>Scope</b>, <b>Clamp</b> or <b>Logic</b> from the library, wire its probe terminals on the sheet, then tap it to open its pop-up panel.</span>
-            <div className="flex flex-wrap gap-1.5">
-              <button type="button" className="wb-mini-btn" onClick={() => addInstrument('dmm')}><Gauge size={12} /> Multimeter</button>
-              <button type="button" className="wb-mini-btn" onClick={() => addInstrument('scope')}><CircuitBoard size={12} /> Oscilloscope</button>
-              <button type="button" className="wb-mini-btn" onClick={() => addInstrument('clamp')}>Clamp meter</button>
-              <button type="button" className="wb-mini-btn" onClick={() => addInstrument('logic')}>Logic analyzer</button>
             </div>
           </div>
         </section>

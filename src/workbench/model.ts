@@ -27,6 +27,8 @@ export interface WBComp {
     fla?: number;
     kw?: number;
   };
+  /** Optional orange sub-label drawn beside the schematic symbol (Pump, Forward, Motor…). */
+  tag?: string;
 }
 
 export interface WBTerminal {
@@ -43,6 +45,17 @@ export interface WBWire {
   bend?: number;
 }
 
+export interface WBSchPart {
+  x: number;
+  y: number;
+}
+
+/** Optional schematic sheet geometry: detached symbol positions and remote terminals. */
+export interface WBSch {
+  terms?: Record<string, WBSchPart>;
+  parts?: Record<string, WBSchPart>;
+}
+
 export interface WBProject {
   name: string;
   template: TemplateKey | 'custom';
@@ -50,6 +63,7 @@ export interface WBProject {
   wires: WBWire[];
   machine?: MachineKey;
   note?: string;
+  sch?: WBSch;
 }
 
 export interface WBSettings {
@@ -438,20 +452,39 @@ function buildWires(seeds: WireSeed[]): WBWire[] {
   }));
 }
 
+/** Reference-style sheet: control column on the left, power column on the right. */
+function canonicalSch(template: TemplateKey): WBSch {
+  const parts: Record<string, WBSchPart> = {
+    'km1:coil': { x: 260, y: 640 },
+    'f1:aux:95': { x: 260, y: 325 },
+  };
+  if (template !== 'jog') parts['km1:aux:13'] = { x: 330, y: 555 };
+  return {
+    terms: {
+      'sup:L1': { x: 736, y: 90 },
+      'sup:L2': { x: 760, y: 90 },
+      'sup:L3': { x: 784, y: 90 },
+      'sup:N': { x: 260, y: 718 },
+      'sup:PE': { x: 760, y: 748 },
+    },
+    parts,
+  };
+}
+
 export function starterProject(template: TemplateKey): WBProject {
   const components: WBComp[] = [
-    { id: 'sup', kit: 'supply', label: 'SUPPLY 415V', variant: '415V', x: 86, y: 210, rotation: 0, props: { ratedA: 100, coilV: 415 } },
-    { id: 'q1', kit: 'mcb', label: 'Q1 · MCB', variant: 'C16', x: 270, y: 210, rotation: 0, props: { ratedA: 16 } },
-    { id: 'km1', kit: 'contactor', label: 'KM1', variant: '12A|1NO1NC', x: 450, y: 210, rotation: 0, props: { ratedA: 12, aux: '1NO1NC', coilV: 230 } },
-    { id: 'f1', kit: 'overload', label: 'F1 · OVERLOAD', variant: '5.5-8', x: 640, y: 210, rotation: 0, props: { overloadMin: 5.5, overloadMax: 8, overloadSet: 8 } },
-    { id: 'm1', kit: 'motor', label: 'M1 · 3~ MOTOR', variant: '3kW', x: 850, y: 555, rotation: 0, props: { kw: 3, fla: 6.8, ratedA: 6.8, coilV: 415 } },
-    { id: 'fu2', kit: 'fuse', label: 'FU2 · 2A', variant: '2A', x: 270, y: 405, rotation: 0, props: { ratedA: 2 } },
-    { id: 'sb1', kit: 'pushbutton', label: 'SB1 · STOP', variant: 'stop', x: 430, y: 545, rotation: 0, props: {} },
-    { id: 'sb2', kit: 'pushbutton', label: template === 'jog' ? 'SB2 · JOG' : 'SB2 · START', variant: 'start', x: 600, y: 545, rotation: 0, props: {} },
+    { id: 'sup', kit: 'supply', label: 'SUPPLY 415V', variant: '415V', x: 760, y: 120, rotation: 0, props: { ratedA: 100, coilV: 415 } },
+    { id: 'q1', kit: 'mcb', label: 'Q1', variant: 'C16', x: 760, y: 205, rotation: 0, props: { ratedA: 16 } },
+    { id: 'km1', kit: 'contactor', label: '-KM1', variant: '12A|1NO1NC', x: 760, y: 420, rotation: 0, props: { ratedA: 12, aux: '1NO1NC', coilV: 230 }, tag: 'Motor' },
+    { id: 'f1', kit: 'overload', label: '-F1', variant: '5.5-8', x: 760, y: 530, rotation: 0, props: { overloadMin: 5.5, overloadMax: 8, overloadSet: 8 } },
+    { id: 'm1', kit: 'motor', label: '-M1', variant: '3kW', x: 760, y: 655, rotation: 0, props: { kw: 3, fla: 6.8, ratedA: 6.8, coilV: 415 }, tag: 'Motor' },
+    { id: 'fu2', kit: 'fuse', label: '-FU2', variant: '2A', x: 260, y: 200, rotation: 0, props: { ratedA: 2 } },
+    { id: 'sb1', kit: 'pushbutton', label: '-S1', variant: 'stop', x: 260, y: 430, rotation: 0, props: {} },
+    { id: 'sb2', kit: 'pushbutton', label: template === 'jog' ? '-S2' : '-S2', variant: 'start', x: 190, y: 555, rotation: 0, props: {} },
   ];
   if (template === 'dol-lamp') {
-    components.push({ id: 'hl1', kit: 'lamp', label: 'HL1 · RUN', variant: 'green', x: 1040, y: 240, rotation: 0, props: { coilV: 230 } });
-    components.push({ id: 'hl2', kit: 'lamp', label: 'HL2 · POWER', variant: 'amber', x: 1040, y: 400, rotation: 0, props: { coilV: 230 } });
+    components.push({ id: 'hl1', kit: 'lamp', label: '-H1', variant: 'green', x: 560, y: 600, rotation: 0, props: { coilV: 230 }, tag: 'Running' });
+    components.push({ id: 'hl2', kit: 'lamp', label: '-H2', variant: 'amber', x: 560, y: 710, rotation: 0, props: { coilV: 230 }, tag: 'Power' });
   }
 
   const seeds: WireSeed[] = [
@@ -467,7 +500,7 @@ export function starterProject(template: TemplateKey): WBProject {
     { from: ['f1', '2'], to: ['m1', 'U'], color: 'brown' },
     { from: ['f1', '4'], to: ['m1', 'V'], color: 'black' },
     { from: ['f1', '6'], to: ['m1', 'W'], color: 'grey' },
-    { from: ['q1', '2'], to: ['fu2', '1'], color: 'red' },
+    { from: ['sup', 'L1'], to: ['fu2', '1'], color: 'red' },
     { from: ['fu2', '2'], to: ['f1', '95'], color: 'red' },
     { from: ['f1', '96'], to: ['sb1', '1'], color: 'red' },
     { from: ['sb1', '2'], to: ['sb2', '3'], color: 'red' },
@@ -489,6 +522,7 @@ export function starterProject(template: TemplateKey): WBProject {
     template,
     components,
     wires: buildWires(seeds),
+    sch: canonicalSch(template),
   };
 }
 
@@ -766,14 +800,8 @@ export function exampleProject(title: string, kind: string, note?: string): WBPr
         : kind === 'crane' ? 'crane'
           : kind === 'lift' ? 'lift'
             : undefined;
-  if (machine) {
-    // Leave the lower-left area free for the animated machine drawing.
-    const place: Record<string, { x: number; y: number }> = {
-      sup: { x: 90, y: 150 }, q1: { x: 250, y: 150 }, km1: { x: 420, y: 150 }, f1: { x: 620, y: 150 },
-      m1: { x: 1010, y: 560 }, fu2: { x: 250, y: 380 }, sb1: { x: 650, y: 590 }, sb2: { x: 830, y: 590 },
-      hl1: { x: 1000, y: 250 }, hl2: { x: 1000, y: 390 },
-    };
-    project.components = project.components.map((c) => place[c.id] ? { ...c, ...place[c.id] } : c);
-  }
-  return { ...project, name: title, template: 'custom', machine, note };
+  const tagMap: Record<MachineKey, string> = { tank: 'Pump', conveyor: 'Conveyor', crane: 'Hoist', lift: 'Lift' };
+  const tag = machine ? tagMap[machine] : 'Motor';
+  const components = project.components.map((c) => (c.id === 'km1' ? { ...c, tag } : c.id === 'm1' ? { ...c, tag } : c));
+  return { ...project, name: title, template: 'custom', machine, note, components };
 }

@@ -158,7 +158,7 @@ export default function App() {
             <ul className="mt-2 space-y-1.5 text-[10px] leading-relaxed text-slate-400">
               <li><b className="text-slate-300">Properties:</b> tap any part to edit its values.</li>
               <li><b className="text-slate-300">Wires:</b> tap terminal A, then terminal B.</li>
-              <li><b className="text-slate-300">Zoom:</b> wheel or pinch, 20% to 220%.</li>
+              <li><b className="text-slate-300">Zoom:</b> wheel or pinch, 20% to 440%.</li>
               <li><b className="text-slate-300">Instruments:</b> add a meter from the library and wire its probe terminals.</li>
             </ul>
           </div>
