@@ -69,7 +69,7 @@ export default function App() {
 
   const openExample = (circuit: Circuit) => {
     recordOpen(circuit.id, circuit.title);
-    setEditorLoad({ id: nextLoadId(), kind: 'example', title: circuit.title, exampleKind: circuit.kind });
+    setEditorLoad({ id: nextLoadId(), kind: 'example', title: circuit.title, exampleKind: circuit.kind, note: circuit.short });
     navigate('editor');
   };
 

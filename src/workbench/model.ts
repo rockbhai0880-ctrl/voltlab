@@ -5,6 +5,7 @@ export type AuxType = 'none' | '1NO' | '1NO1NC' | '2NO2NC';
 export type PhaseLabel = 'L1' | 'L2' | 'L3';
 export type TemplateKey = 'dol' | 'jog' | 'dol-lamp';
 export type ViewKey = 'schematic' | 'wiring' | 'ar';
+export type MachineKey = 'tank' | 'conveyor' | 'crane' | 'lift';
 export type ModeKey = 'run' | 'edit' | 'view';
 export type WireColorKey = 'brown' | 'black' | 'grey' | 'blue' | 'pe' | 'red' | 'orange' | 'violet' | 'yellow';
 
@@ -47,6 +48,8 @@ export interface WBProject {
   template: TemplateKey | 'custom';
   components: WBComp[];
   wires: WBWire[];
+  machine?: MachineKey;
+  note?: string;
 }
 
 export interface WBSettings {
@@ -754,8 +757,23 @@ export function emptyProject(): WBProject {
 }
 
 /** Maps any example circuit to a starter project that opens in the editor. */
-export function exampleProject(title: string, kind: string): WBProject {
+export function exampleProject(title: string, kind: string, note?: string): WBProject {
   const tpl: TemplateKey = kind === 'jog' ? 'jog' : kind === 'lamps' || kind === 'dol-lamp' ? 'dol-lamp' : 'dol';
   const project = starterProject(tpl);
-  return { ...project, name: title, template: 'custom' };
+  const machine: MachineKey | undefined =
+    kind === 'tank' || kind === 'plc-tank' ? 'tank'
+      : kind === 'conveyor' ? 'conveyor'
+        : kind === 'crane' ? 'crane'
+          : kind === 'lift' ? 'lift'
+            : undefined;
+  if (machine) {
+    // Leave the lower-left area free for the animated machine drawing.
+    const place: Record<string, { x: number; y: number }> = {
+      sup: { x: 90, y: 150 }, q1: { x: 250, y: 150 }, km1: { x: 420, y: 150 }, f1: { x: 620, y: 150 },
+      m1: { x: 1010, y: 560 }, fu2: { x: 250, y: 380 }, sb1: { x: 650, y: 590 }, sb2: { x: 830, y: 590 },
+      hl1: { x: 1000, y: 250 }, hl2: { x: 1000, y: 390 },
+    };
+    project.components = project.components.map((c) => place[c.id] ? { ...c, ...place[c.id] } : c);
+  }
+  return { ...project, name: title, template: 'custom', machine, note };
 }

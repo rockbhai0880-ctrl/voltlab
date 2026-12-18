@@ -72,7 +72,7 @@ import './workbench.css';
 
 export type EditorLoad =
   | { id: string; kind: 'blank' }
-  | { id: string; kind: 'example'; title: string; exampleKind: string }
+  | { id: string; kind: 'example'; title: string; exampleKind: string; note?: string }
   | { id: string; kind: 'project'; project: WBProject; settings: WBSettings; name: string; projectId?: string };
 
 const DRAFT_KEY = 'voltlab.editor.draft';
@@ -153,7 +153,7 @@ function pruneWires(p: WBProject): WBProject {
 /** The editor starts blank unless the user chose an example or a saved project. */
 function initialFromLoad(load: EditorLoad): { project: WBProject; settings: WBSettings; savedId?: string } {
   if (load.kind === 'example') {
-    return { project: exampleProject(load.title, load.exampleKind), settings: DEFAULT_SETTINGS };
+    return { project: exampleProject(load.title, load.exampleKind, load.note), settings: DEFAULT_SETTINGS };
   }
   if (load.kind === 'project') {
     return {

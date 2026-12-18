@@ -229,7 +229,7 @@ function InstrumentArt({ comp, solved, wiring }: { comp: WBComp; solved: WBSolve
   );
 }
 
-function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
+export function SchematicArtClassic({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
   const { w, h } = BOX_SPEC[comp.kit];
   const id = comp.id;
   const coilOn = !!solved.coils[id];
@@ -368,6 +368,253 @@ function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolve
     default:
       return <InstrumentArt comp={comp} solved={solved} wiring={false} />;
   }
+}
+
+/* --------------------------- line-art schematic --------------------------- */
+
+const LA_STROKE = '#d9dee4';
+const LA_GREEN = '#4ade80';
+const LA_ORANGE = '#f5a524';
+const LA_DIM = '#7b838c';
+
+function SideLabel({ text, x, y, fill = LA_GREEN }: { text: string; x: number; y: number; fill?: string }) {
+  return (
+    <text transform={`translate(${x} ${y}) rotate(-90)`} textAnchor="middle" fontSize={10.5} fill={fill} fontWeight={800} letterSpacing="0.04em">{text}</text>
+  );
+}
+
+/** Clean electrical line-art symbols on a dark grid, like a hand-drawn classroom schematic. */
+function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
+  const { w, h } = BOX_SPEC[comp.kit];
+  const id = comp.id;
+  const coilOn = !!solved.coils[id];
+  const motor = solved.motors[id];
+  const lampOn = !!solved.lamps[id];
+  const pressed = !!runtime.pressed[id];
+  const lx = -w / 2 - 9;
+  const sw = 2.2;
+
+  switch (comp.kit) {
+    case 'supply': {
+      return (
+        <g>
+          <path d="M -34 -40 q 8 -16 16 0 t 16 0 t 16 0" fill="none" stroke="#60a5fa" strokeWidth={2} />
+          <text x={0} y={-16} textAnchor="middle" fontSize={12} fill={LA_STROKE} fontWeight={800}>3~ 415 V</text>
+          <text x={0} y={2} textAnchor="middle" fontSize={8.5} fill={LA_DIM}>50 Hz · L1 L2 L3 N PE</text>
+          <SideLabel text={comp.label} x={lx + 4} y={0} />
+        </g>
+      );
+    }
+    case 'mcb': {
+      const open = !!runtime.mcbOpen[id];
+      return (
+        <g>
+          {[-24, 0, 24].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-56} x2={x} y2={-20} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+              <circle cx={x} cy={-20} r={3.2} fill={LA_STROKE} />
+              <line x1={x} y1={22} x2={x} y2={56} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+              <circle cx={x} cy={22} r={3.2} fill={LA_STROKE} />
+              <line x1={x} y1={22} x2={open ? x + 11 : x} y2={open ? 0 : -20} stroke={open ? '#f87171' : LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+            </g>
+          ))}
+          <line x1={-30} y1={4} x2={30} y2={4} stroke={LA_DIM} strokeWidth={1.4} strokeDasharray="3 4" />
+          <SideLabel text={comp.label} x={lx} y={0} />
+          <text x={0} y={h / 2 + 4} textAnchor="middle" fontSize={8.5} fill={open ? '#f87171' : LA_ORANGE} fontWeight={700}>{open ? 'Tripped' : `C${comp.props.ratedA ?? 16} · On/Off`}</text>
+        </g>
+      );
+    }
+    case 'contactor': {
+      const tripped = !!runtime.contactorTripped[id];
+      return (
+        <g>
+          {[-30, 0, 30].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-54} x2={x} y2={-22} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+              <circle cx={x} cy={-22} r={3.2} fill={LA_STROKE} />
+              <line x1={x} y1={22} x2={x} y2={54} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+              <circle cx={x} cy={22} r={3.2} fill={LA_STROKE} />
+              <line x1={x} y1={22} x2={coilOn ? x : x + 11} y2={coilOn ? -22 : 0} stroke={coilOn ? '#4ade80' : LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+            </g>
+          ))}
+          <line x1={-36} y1={1} x2={36} y2={1} stroke={LA_DIM} strokeWidth={1.3} strokeDasharray="3 4" />
+          <rect x={-30} y={30} width={60} height={22} rx={3} fill={coilOn ? 'rgba(74,222,128,.14)' : 'rgba(27,29,32,.85)'} stroke={coilOn ? '#4ade80' : LA_STROKE} strokeWidth={sw} />
+          <text x={0} y={45} textAnchor="middle" fontSize={9} fill={coilOn ? '#86efac' : LA_STROKE} fontWeight={800}>COIL</text>
+          <SideLabel text={comp.label} x={lx} y={0} />
+          <text x={0} y={h / 2 + 4} textAnchor="middle" fontSize={8.5} fill={tripped ? '#f87171' : coilOn ? '#4ade80' : LA_ORANGE} fontWeight={700}>{tripped ? 'Tripped' : coilOn ? 'Closed · On' : (comp.variant.includes('1NO1NC') ? 'On/Off' : 'Open')}</text>
+        </g>
+      );
+    }
+    case 'overload': {
+      const tripped = !!runtime.overloadTripped[id];
+      const set = comp.props.overloadSet ?? 8;
+      return (
+        <g>
+          {[-28, 0, 28].map((x) => (
+            <g key={x}>
+              <line x1={x} y1={-52} x2={x} y2={-24} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+              <path d={`M ${x} -24 v 12 l 5 6 l -10 6 l 5 6 v 12`} fill="none" stroke={tripped ? '#f87171' : LA_ORANGE} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" />
+              <line x1={x} y1={18} x2={x} y2={52} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+            </g>
+          ))}
+          <circle cx={0} cy={0} r={0} fill="none" />
+          <SideLabel text={comp.label} x={lx} y={0} />
+          <text x={0} y={h / 2 + 4} textAnchor="middle" fontSize={8.5} fill={tripped ? '#f87171' : LA_ORANGE} fontWeight={700}>{tripped ? 'Tripped · 95–96 open' : `${set.toFixed(1)} A · 95–96 NC`}</text>
+        </g>
+      );
+    }
+    case 'pushbutton': {
+      const col = PUSH_COLORS[comp.variant] ?? PUSH_COLORS.start;
+      const closed = comp.variant === 'start' ? pressed : !pressed;
+      const name = comp.variant === 'start' ? 'Start' : comp.variant === 'stop' ? 'Stop' : 'E-Stop';
+      return (
+        <g>
+          <line x1={-44} y1={8} x2={-16} y2={8} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+          <circle cx={-16} cy={8} r={3.4} fill={LA_STROKE} />
+          <line x1={16} y1={8} x2={44} y2={8} stroke={LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+          <circle cx={16} cy={8} r={3.4} fill={LA_STROKE} />
+          <line x1={-16} y1={8} x2={closed ? 16 : 12} y2={closed ? 8 : -8} stroke={closed ? '#4ade80' : LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+          <line x1={0} y1={closed ? -6 : -16} x2={0} y2={-32} stroke={LA_DIM} strokeWidth={1.8} />
+          <circle cx={0} cy={-38} r={11} fill={pressed ? col.b : 'rgba(27,29,32,.9)'} stroke={col.a} strokeWidth={2.4} />
+          <circle cx={0} cy={-38} r={4} fill={col.a} />
+          <SideLabel text={comp.label} x={lx} y={0} />
+          <text x={0} y={h / 2 + 2} textAnchor="middle" fontSize={8.5} fill={LA_ORANGE} fontWeight={700}>{name}</text>
+        </g>
+      );
+    }
+    case 'lamp': {
+      const c = LAMP_COLORS[comp.variant] ?? '#22c55e';
+      return (
+        <g>
+          <circle cx={0} cy={-2} r={24} fill={lampOn ? c : 'rgba(27,29,32,.85)'} fillOpacity={lampOn ? 0.35 : 1} stroke={lampOn ? c : LA_STROKE} strokeWidth={sw} filter={lampOn ? 'url(#wbGlow)' : undefined} />
+          <line x1={-11} y1={-13} x2={11} y2={9} stroke={lampOn ? '#fff' : LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+          <line x1={11} y1={-13} x2={-11} y2={9} stroke={lampOn ? '#fff' : LA_STROKE} strokeWidth={sw} strokeLinecap="round" />
+          <SideLabel text={comp.label} x={lx} y={0} />
+          <text x={0} y={h / 2 + 2} textAnchor="middle" fontSize={8} fill={lampOn ? '#4ade80' : LA_DIM} fontWeight={700}>{lampOn ? 'Lit' : comp.variant}</text>
+        </g>
+      );
+    }
+    case 'motor': {
+      const on = !!motor?.on;
+      return (
+        <g>
+          <circle cx={0} cy={0} r={42} fill="rgba(27,29,32,.85)" stroke={on ? '#4ade80' : LA_STROKE} strokeWidth={sw} filter={on ? 'url(#wbGlow)' : undefined} />
+          <circle cx={0} cy={0} r={30} fill="none" stroke={laStroke(on)} strokeWidth={1.4} strokeDasharray="5 5" />
+          <text x={0} y={5} textAnchor="middle" fontSize={22} fill={LA_STROKE} fontWeight={800}>M</text>
+          <text x={0} y={19} textAnchor="middle" fontSize={11} fill={on ? '#86efac' : '#9aa2ab'} fontWeight={700}>3~</text>
+          <SideLabel text={comp.label} x={lx - 2} y={0} />
+          <text x={0} y={h / 2 + 6} textAnchor="middle" fontSize={9} fill={on ? LA_GREEN : LA_ORANGE} fontWeight={700}>{on ? `${Math.round(motor?.rpm ?? 0)} rpm · ${(motor?.current ?? 0).toFixed(1)} A` : 'Motor'}</text>
+        </g>
+      );
+    }
+    case 'fuse': {
+      const blown = !!runtime.fusesBlown[id];
+      return (
+        <g>
+          <line x1={0} y1={-42} x2={0} y2={42} stroke={LA_STROKE} strokeWidth={sw} />
+          <rect x={-10} y={-30} width={20} height={60} rx={2} fill="#1b1d20" stroke={blown ? '#f87171' : LA_STROKE} strokeWidth={sw} />
+          {blown
+            ? <path d="M 0 -26 v 18 M 0 22 v -14" stroke="#f87171" strokeWidth={sw} strokeLinecap="round" />
+            : <line x1={0} y1={-28} x2={0} y2={28} stroke={LA_STROKE} strokeWidth={1.6} />}
+          <SideLabel text={comp.label} x={lx + 6} y={0} />
+          <text x={0} y={h / 2 + 4} textAnchor="middle" fontSize={8} fill={blown ? '#f87171' : LA_DIM} fontWeight={700}>{blown ? 'Blown' : `${comp.props.ratedA ?? 2} A`}</text>
+        </g>
+      );
+    }
+    default:
+      return <InstrumentArt comp={comp} solved={solved} wiring={false} />;
+  }
+}
+
+function laStroke(on: boolean) {
+  return on ? '#4ade80' : '#7b838c';
+}
+
+/* ------------------------- animated machine sketches ---------------------- */
+
+function MachineArt({ kind, active, solved }: { kind: 'tank' | 'conveyor' | 'crane' | 'lift'; active: boolean; solved: WBSolved }) {
+  const motor = Object.values(solved.motors).find((m) => m.on);
+  const amp = motor ? motor.current.toFixed(1) : '0.0';
+  if (kind === 'tank') {
+    return (
+      <g transform="translate(96 452)" pointerEvents="none">
+        <text x={0} y={-10} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">WATER TANK · LEVEL CONTROL</text>
+        <rect x={20} y={34} width={150} height={168} rx={12} fill="rgba(12,14,16,.75)" stroke={LA_STROKE} strokeWidth={2.2} />
+        <rect x={28} y={active ? 110 : 150} width={134} height={active ? 84 : 44} rx={8} fill="#2f7fbf" opacity={0.55} style={{ transition: 'all .8s ease' }} />
+        <path d={active ? 'M 28 118 q 17 -8 34 0 t 34 0 t 34 0 t 32 0' : 'M 28 160 q 17 -6 34 0 t 34 0 t 34 0 t 32 0'} fill="none" stroke="#7dd3fc" strokeWidth={2} className={active ? 'wb-wave' : undefined} />
+        <text x={95} y={140} textAnchor="middle" fontSize={11} fill="#e0f2fe" fontWeight={800}>{active ? 'FILLING' : 'IDLE'}</text>
+        <rect x={172} y={196} width={40} height={26} rx={5} fill="#1b1d20" stroke={LA_STROKE} strokeWidth={2} />
+        <circle cx={192} cy={209} r={8} fill={active ? '#4ade80' : '#3a3f45'} />
+        <path d="M 44 202 v 40 H 14 M 14 242 v -40" fill="none" stroke={LA_DIM} strokeWidth={2} strokeDasharray="5 4" />
+        <text x={212} y={214} fontSize={9.5} fill={active ? LA_GREEN : LA_DIM} fontWeight={700}>{active ? `PUMP ON · ${amp} A` : 'pump off'}</text>
+        <text x={40} y={52} fontSize={8.5} fill={LA_DIM} fontWeight={700}>S2 HIGH</text>
+        <text x={40} y={96} fontSize={8.5} fill={LA_DIM} fontWeight={700}>S3 LOW</text>
+      </g>
+    );
+  }
+  if (kind === 'conveyor') {
+    return (
+      <g transform="translate(96 470)" pointerEvents="none">
+        <text x={0} y={-12} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">CONVEYOR · SORTING LINE</text>
+        <rect x={14} y={100} width={330} height={44} rx={18} fill="rgba(12,14,16,.8)" stroke={LA_STROKE} strokeWidth={2.2} />
+        {[34, 70, 106, 142, 178, 214, 250, 286, 322].map((x) => (
+          <circle key={x} cx={x} cy={122} r={9} fill="none" stroke={active ? '#4ade80' : LA_DIM} strokeWidth={2} className={active ? 'wb-roll' : undefined} />
+        ))}
+        {[0, 1, 2, 3].map((i) => (
+          <g key={i} className={active ? 'wb-box-run' : undefined} style={{ animationDelay: `${i * 1.1}s` }}>
+            <rect x={40 + i * 78} y={70} width={34} height={32} rx={3} fill="#6b7280" stroke="#d1d5db" strokeWidth={1.8} />
+            <line x1={40 + i * 78} y1={86} x2={74 + i * 78} y2={86} stroke="#374151" strokeWidth={1.5} />
+          </g>
+        ))}
+        <circle cx={292} cy={58} r={13} fill="rgba(12,14,16,.8)" stroke={LA_STROKE} strokeWidth={2} />
+        <text x={292} y={62} textAnchor="middle" fontSize={8} fill={LA_STROKE} fontWeight={800}>S3</text>
+        <rect x={348} y={168} width={44} height={30} rx={5} fill="#1b1d20" stroke={LA_STROKE} strokeWidth={2} />
+        <text x={370} y={187} textAnchor="middle" fontSize={9} fill={active ? LA_GREEN : LA_DIM} fontWeight={800}>M1</text>
+        <text x={14} y={188} fontSize={10} fill={active ? LA_GREEN : LA_DIM} fontWeight={700}>{active ? `BELT RUNNING · ${amp} A` : 'belt stopped'}</text>
+      </g>
+    );
+  }
+  if (kind === 'crane') {
+    return (
+      <g transform="translate(96 470)" pointerEvents="none">
+        <text x={0} y={-14} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">OVERHEAD CRANE · A → B</text>
+        <path d="M 20 190 V 30 H 350 V 190 M 40 190 H 0 M 330 190 H 370" fill="none" stroke={LA_STROKE} strokeWidth={2.4} strokeLinejoin="round" />
+        <line x1={54} y1={190} x2={54} y2={168} stroke={LA_DIM} strokeWidth={2} strokeDasharray="3 3" />
+        <line x1={316} y1={190} x2={316} y2={168} stroke={LA_DIM} strokeWidth={2} strokeDasharray="3 3" />
+        <g className={active ? 'wb-trolley' : undefined}>
+          <rect x={100} y={20} width={64} height={22} rx={4} fill="#1b1d20" stroke={LA_STROKE} strokeWidth={2} />
+          <line x1={132} y1={42} x2={132} y2={108} stroke={LA_STROKE} strokeWidth={2} />
+          <rect x={112} y={108} width={40} height={24} rx={3} fill="#6b7280" stroke="#d1d5db" strokeWidth={1.8} />
+          <circle cx={132} cy={98} r={4} fill="none" stroke={LA_ORANGE} strokeWidth={2} />
+        </g>
+        <text x={54} y={208} textAnchor="middle" fontSize={9} fill={LA_GREEN} fontWeight={800}>A</text>
+        <text x={316} y={208} textAnchor="middle" fontSize={9} fill={LA_GREEN} fontWeight={800}>B</text>
+        <text x={222} y={90} fontSize={10} fill={active ? LA_GREEN : LA_DIM} fontWeight={700}>{active ? `TROLLEY MOVING · ${amp} A` : 'crane parked'}</text>
+      </g>
+    );
+  }
+  return (
+    <g transform="translate(96 460)" pointerEvents="none">
+      <text x={0} y={-12} fontSize={11.5} fill={LA_GREEN} fontWeight={800} letterSpacing="0.06em">LIFT · 3 FLOORS</text>
+      <rect x={44} y={10} width={180} height={232} rx={6} fill="rgba(12,14,16,.78)" stroke={LA_STROKE} strokeWidth={2.2} />
+      {[10, 87, 164].map((y, i) => (
+        <g key={y}>
+          <line x1={44} y1={y + 70} x2={224} y2={y + 70} stroke={LA_DIM} strokeWidth={1.4} strokeDasharray="4 4" />
+          <text x={32} y={y + 46} textAnchor="end" fontSize={11} fill={LA_GREEN} fontWeight={800}>{3 - i}</text>
+          <circle cx={252} cy={y + 40} r={11} fill="#1b1d20" stroke={LA_ORANGE} strokeWidth={1.8} />
+          <text x={252} y={y + 44} textAnchor="middle" fontSize={8} fill={LA_ORANGE} fontWeight={800}>B{3 - i}</text>
+        </g>
+      ))}
+      <g className={active ? 'wb-lift-car' : undefined}>
+        <rect x={70} y={18} width={128} height={66} rx={4} fill="rgba(55,65,81,.92)" stroke={active ? '#4ade80' : LA_STROKE} strokeWidth={2.2} />
+        <rect x={78} y={26} width={48} height={50} rx={2} fill="#9ca3af" opacity={0.6} />
+        <rect x={142} y={26} width={48} height={50} rx={2} fill="#9ca3af" opacity={0.6} />
+        <line x1={134} y1={18} x2={134} y2={10} stroke={LA_STROKE} strokeWidth={2.4} />
+      </g>
+      <line x1={134} y1={10} x2={134} y2={16} stroke={LA_STROKE} strokeWidth={2} />
+      <text x={0} y={262} fontSize={10} fill={active ? LA_GREEN : LA_DIM} fontWeight={700}>{active ? `LIFT RUNNING · ${amp} A` : 'lift idle'}</text>
+    </g>
+  );
 }
 
 function WiringArt({ comp, solved, runtime }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime }) {
@@ -562,11 +809,11 @@ export function WorkbenchCanvas({
     >
       <defs>
         <pattern id="wbGrid" width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#7fa5d0" strokeOpacity="0.085" strokeWidth="1" />
+          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#ffffff" strokeOpacity="0.055" strokeWidth="1" />
         </pattern>
         <pattern id="wbGridBig" width="100" height="100" patternUnits="userSpaceOnUse">
           <rect width="100" height="100" fill="url(#wbGrid)" />
-          <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#7fa5d0" strokeOpacity="0.13" strokeWidth="1.2" />
+          <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#ffffff" strokeOpacity="0.1" strokeWidth="1.2" />
         </pattern>
         <linearGradient id="wbRail" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#b6c2ce" />
@@ -610,9 +857,16 @@ export function WorkbenchCanvas({
         </filter>
       </defs>
 
-      {view !== 'ar' && <rect x={-600} y={-600} width={2600} height={2400} fill={view === 'schematic' ? '#07111d' : '#0a131d'} />}
+      {view !== 'ar' && <rect x={-600} y={-600} width={2600} height={2400} fill={view === 'schematic' ? '#1b1d20' : '#121a22'} />}
       {gridOn && <rect x={-600} y={-600} width={2600} height={2400} fill={view === 'ar' ? 'rgba(7,17,29,.18)' : 'url(#wbGridBig)'} />}
       {view === 'ar' && <rect x={-600} y={-600} width={2600} height={2400} fill="rgba(5,12,20,.42)" />}
+
+      {project.note && view !== 'ar' && (
+        <g pointerEvents="none">
+          <text x={28} y={30} fontSize={15} fill="#f3f4f6" fontWeight={800} letterSpacing="0.01em">{project.name}</text>
+          <text x={28} y={48} fontSize={10} fill="#b7bec7" fontWeight={500}>{project.note.length > 104 ? `${project.note.slice(0, 101)}…` : project.note}</text>
+        </g>
+      )}
 
       <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
         {view === 'ar' && (
@@ -635,6 +889,10 @@ export function WorkbenchCanvas({
           </g>
         )}
 
+        {project.machine && artMode === 'schematic' && (
+          <MachineArt kind={project.machine} active={!!Object.values(solved.motors).some((m) => m.on) || Object.values(solved.coils).some(Boolean)} solved={solved} />
+        )}
+
         {/* wires under devices */}
         {project.wires.map((wire) => {
           const ca = byId.get(wire.from.comp);
@@ -647,15 +905,19 @@ export function WorkbenchCanvas({
           const state = netState(solved, wire.from.comp, wire.from.term);
           const col = WIRE_COLORS[wire.color];
           const isSelected = selectedWire === wire.id;
+          // Schematic draws in the classroom style: grey idle, red phase, blue neutral.
+          const lineStroke = view === 'schematic'
+            ? (state === 'live' ? '#ef5350' : state === 'neutral' ? '#3b82f6' : wire.color === 'pe' ? '#4ade80' : wire.color === 'red' ? '#d1d5db' : '#9aa1a9')
+            : col.stroke;
           return (
             <g key={wire.id}>
-              <path d={geo.d} fill="none" stroke="#02060b" strokeWidth={view === 'schematic' ? 5.8 : 8} strokeLinecap="round" opacity={0.7} />
-              <path d={geo.d} fill="none" stroke={col.stroke} strokeWidth={view === 'schematic' ? 3 : 4.4} strokeLinecap="round" />
-              {wire.color === 'pe' && <path d={geo.d} fill="none" stroke="#facc15" strokeWidth={view === 'schematic' ? 1.1 : 1.6} strokeDasharray="7 7" strokeLinecap="butt" />}
+              <path d={geo.d} fill="none" stroke="#111316" strokeWidth={view === 'schematic' ? 5.6 : 8} strokeLinecap="round" opacity={0.7} />
+              <path d={geo.d} fill="none" stroke={lineStroke} strokeWidth={view === 'schematic' ? 2.7 : 4.4} strokeLinecap="round" />
+              {wire.color === 'pe' && view !== 'schematic' && <path d={geo.d} fill="none" stroke="#facc15" strokeWidth={1.6} strokeDasharray="7 7" strokeLinecap="butt" />}
               {state !== 'off' && (
                 <>
-                  <path d={geo.d} fill="none" stroke={state === 'live' ? col.glow : '#60a5fa'} strokeWidth={view === 'schematic' ? 7 : 10} strokeLinecap="round" opacity={0.24} filter="url(#wbGlow)" />
-                  <path d={geo.d} fill="none" stroke="#ffffff" strokeWidth={1.6} strokeLinecap="round" opacity={0.85} strokeDasharray="2 18" className="wb-current-dash" />
+                  <path d={geo.d} fill="none" stroke={state === 'live' ? '#ef5350' : '#3b82f6'} strokeWidth={view === 'schematic' ? 7 : 10} strokeLinecap="round" opacity={0.18} filter="url(#wbGlow)" />
+                  <path d={geo.d} fill="none" stroke="#ffffff" strokeWidth={1.6} strokeLinecap="round" opacity={0.8} strokeDasharray="2 18" className="wb-current-dash" />
                 </>
               )}
               {isSelected && <path d={geo.d} fill="none" stroke="#5eead4" strokeWidth={10} strokeLinecap="round" opacity={0.3} />}
@@ -669,8 +931,8 @@ export function WorkbenchCanvas({
               />
               {view !== 'ar' && (
                 <g transform={`translate(${geo.mid.x} ${geo.mid.y})`} pointerEvents="none">
-                  <rect x={-13} y={-7.5} width={26} height={13} rx={3.5} fill="#08121d" stroke={col.stroke} strokeOpacity={0.6} strokeWidth={0.8} />
-                  <text x={0} y={2.6} textAnchor="middle" fontSize={7} fill="#dbe7f4" fontWeight={700} fontFamily="var(--mono)">W{wire.number}</text>
+                  <rect x={-13} y={-7.5} width={26} height={13} rx={3.5} fill="#1b1d20" stroke={view === 'schematic' ? '#555b62' : col.stroke} strokeOpacity={0.75} strokeWidth={0.8} />
+                  <text x={0} y={2.6} textAnchor="middle" fontSize={7} fill="#cdd3da" fontWeight={700} fontFamily="var(--mono)">W{wire.number}</text>
                 </g>
               )}
             </g>
