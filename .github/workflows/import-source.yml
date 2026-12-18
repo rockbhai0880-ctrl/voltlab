@@ -1,0 +1,23 @@
+name: Import source
+on:
+  push:
+    paths:
+      - .github/workflows/import-source.yml
+permissions:
+  contents: write
+jobs:
+  import-source:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source archive
+        run: curl -fsSL https://voltlab-sim-q5cbrv.freebuff.site/voltlab-source.tar.gz -o /tmp/voltlab-source.tar.gz
+      - name: Unpack archive
+        run: tar -xzf /tmp/voltlab-source.tar.gz -C .
+      - name: Commit imported source
+        run: |
+          git config user.name VoltLab-Sync
+          git config user.email actions@users.noreply.github.com
+          git add -A
+          git diff --cached --quiet && echo No-changes || (git commit -m 'Import VoltLab Sim source' && git push)
