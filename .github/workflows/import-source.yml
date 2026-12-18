@@ -1,4 +1,5 @@
 # VoltLab Sim source import
+# sync 2026-12-18: reference line-art schematic v2, wire editing, 440% zoom
 name: Import source
 on:
   push:
