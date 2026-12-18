@@ -697,7 +697,7 @@ function SchematicLineArt({ comp, solved, runtime, project }: { comp: WBComp; so
             </g>
           )}
           {auxDefs.map(([a, b, no, x]) => {
-            if (auxHasRemote(a)) return null;
+            if (remoteCoil || auxHasRemote(a)) return null;
             const exists = terminalDefs(comp).some((t) => t.term === a || t.term === b);
             if (!exists) return null;
             return (
@@ -1264,13 +1264,13 @@ export function WorkbenchCanvas({
 
         {/* terminals (upright labels, clickable) */}
         {project.components.map((comp) => {
-          const list = sch
+          const list: { term: string; label: string; x: number; y: number; ox: number; oy: number; hidden?: boolean }[] = sch
             ? schTerms(project, comp)
             : terminalDefs(comp).map((d) => {
                 const p = terminalPos(comp, d.term);
                 return p ? { term: d.term, label: d.label, x: p.x, y: p.y, ox: p.ox, oy: p.oy } : null;
               }).filter(Boolean) as { term: string; label: string; x: number; y: number; ox: number; oy: number }[];
-          return list.map((local) => {
+          return list.filter((l) => !l.hidden).map((local) => {
             const pos = { x: local.x, y: local.y };
             const rawSt = netState(solved, comp.id, local.term);
             const st = sch && !circuitActive ? 'off' : rawSt;

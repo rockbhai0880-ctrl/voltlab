@@ -10,6 +10,7 @@ export interface SchTerm {
   ox: number;
   oy: number;
   remoteSupply?: boolean;
+  hidden?: boolean;
 }
 
 export interface SchRemotePart {
@@ -77,6 +78,8 @@ export function schTerms(project: WBProject, comp: WBComp): SchTerm[] {
   const parts = project.sch?.parts ?? {};
   const termOverrides = project.sch?.terms ?? {};
   const out: SchTerm[] = [];
+  // Example circuits place only the used coil/aux symbols; unused aux contacts stay hidden.
+  const exampleContactor = comp.kit === 'contactor' && !!parts[`${comp.id}:coil`];
   const rot = (comp.rotation * Math.PI) / 180;
   const c = Math.cos(rot);
   const s = Math.sin(rot);
@@ -102,6 +105,10 @@ export function schTerms(project: WBProject, comp: WBComp): SchTerm[] {
         if (p) {
           const top = d.term === pair[0];
           out.push({ term: d.term, label: d.label, x: p.x, y: p.y + (top ? -38 : 38), ox: 0, oy: top ? -1 : 1 });
+          continue;
+        }
+        if (exampleContactor) {
+          out.push({ term: d.term, label: d.label, x: comp.x, y: comp.y, ox: 0, oy: 0, hidden: true });
           continue;
         }
       }
