@@ -1,4 +1,5 @@
 import type { WBProject, WBRuntime, WBSolved } from './model';
+import { ALL_EXTRA_KITS } from './electronicsData';
 
 export type DrcSeverity = 'error' | 'warning' | 'info';
 
@@ -21,25 +22,48 @@ export function runDrc(project: WBProject, solved: WBSolved, runtime: WBRuntime)
   const comps = project.components;
   const wires = project.wires;
   const supply = comps.find((c) => c.kit === 'supply');
+  const dcSupply = comps.find(
+    (c) =>
+      c.kit === 'dc_supply' ||
+      c.kit === 'sig_source' ||
+      (c.kit === 'digital_io' && c.variant !== 'logic-out' && c.variant !== 'freq-meter'),
+  );
   const motors = comps.filter((c) => c.kit === 'motor');
+  const dcMachines = comps.filter((c) => c.kit === 'dc_machine');
   const contactors = comps.filter((c) => c.kit === 'contactor');
   const overloads = comps.filter((c) => c.kit === 'overload');
   const mcbs = comps.filter((c) => c.kit === 'mcb');
-  const fuses = comps.filter((c) => c.kit === 'fuse');
+  const fuses = comps.filter((c) => c.kit === 'fuse' || (c.kit === 'el_switch' && c.variant === 'el-fuse'));
+  const hasElectronics = comps.some((c) => ALL_EXTRA_KITS.includes(c.kit));
+  const has1PhSupply = supply?.variant === '230V-1P' || supply?.variant === '120V-1P';
+  const hasAcStarter = motors.length > 0 || contactors.length > 0 || mcbs.length > 0 || (!hasElectronics && !has1PhSupply && comps.length > 0);
   const hasWire = (id: string) => wires.some((w) => w.from.comp === id || w.to.comp === id);
 
   if (comps.length === 0) {
-    return [{ id: 'empty', severity: 'info', rule: 'DRC-000', message: 'Sheet is empty. Add a supply, protection, contactor and motor to start.' }];
+    return [{ id: 'empty', severity: 'info', rule: 'DRC-000', message: 'Sheet is empty. Add a supply, protection, contactor, sensor, or electronic block to start.' }];
   }
 
-  if (!supply) {
-    issues.push({ id: 'no-supply', severity: 'error', rule: 'DRC-001', message: 'No 3-phase supply on the sheet. Add the 415 V supply block.' });
+  if (hasAcStarter && !supply && !dcSupply) {
+    issues.push({ id: 'no-supply', severity: 'error', rule: 'DRC-001', message: 'No supply on the sheet. Add a 415 V 3-phase or 230 V 1-phase supply block.' });
+  } else if (hasElectronics && !supply && !dcSupply) {
+    issues.push({ id: 'no-dc-supply', severity: 'warning', rule: 'DRC-001', message: 'No DC, AC, or logic source on the sheet. Add a source or signal generator.' });
   }
 
-  if (!mcbs.length && !fuses.length) {
+  if (hasAcStarter && !mcbs.length && !fuses.length) {
     issues.push({ id: 'no-protection', severity: 'error', rule: 'DRC-002', message: 'No short-circuit protection. Add an MCB or fuse on the incoming supply.' });
-  } else if (!mcbs.length) {
+  } else if (hasAcStarter && !mcbs.length && !hasElectronics) {
     issues.push({ id: 'no-mcb', severity: 'warning', rule: 'DRC-002', message: 'No MCB installed. A fuse alone may not protect the motor feeder and control circuit.' });
+  }
+
+  for (const dm of dcMachines) {
+    if (!hasWire(dm.id)) {
+      issues.push({ id: `dcm-unwired-${dm.id}`, severity: 'error', rule: 'DRC-017', message: `${labelOf(project, dm.id)} has no connections. Wire armature A1/A2 and field F1/F2.`, compId: dm.id });
+    } else if (dm.variant !== 'series') {
+      const fWired = wires.some((w) => (w.from.comp === dm.id && (w.from.term === 'F1' || w.from.term === 'F2')) || (w.to.comp === dm.id && (w.to.term === 'F1' || w.to.term === 'F2')));
+      if (!fWired) {
+        issues.push({ id: `dcm-field-${dm.id}`, severity: 'warning', rule: 'DRC-018', message: `${labelOf(project, dm.id)} field F1–F2 is unwired. Loss of shunt field causes overspeed hazard.`, compId: dm.id });
+      }
+    }
   }
 
   for (const m of motors) {

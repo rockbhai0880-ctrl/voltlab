@@ -9,6 +9,7 @@
    - External field zone (x: 930..1160) for 3~ motor and optional water tank */
 
 import { type Kit, type WBComp, type WBProject, type WireDef } from './model';
+import { ALL_EXTRA_KITS, EXTRA_BOX_SPEC, EXTRA_WIRING_SIZE, extraTerminalDefs } from './electronicsData';
 
 export interface PanelGeom {
   enclosure: { x: number; y: number; w: number; h: number };
@@ -50,7 +51,8 @@ export const WIRING_SIZE: Record<Kit, { w: number; h: number }> = {
   oscilloscope: { w: 142, h: 98 },
   clampmeter: { w: 92, h: 112 },
   logicanalyzer: { w: 128, h: 88 },
-};
+  ...EXTRA_WIRING_SIZE,
+} as Record<Kit, { w: number; h: number }>;
 
 export interface WiringPlacement {
   x: number;
@@ -135,8 +137,8 @@ export function computeWiringLayout(project: WBProject): Map<string, WiringPlace
     ox += slotW + opGap * slotScale;
   }
 
-  // Field devices (motors) in the external machine zone on the right.
-  const motors = comps.filter((c) => c.kit === 'motor');
+  // Field devices (motors & DC machines) in the external machine zone on the right.
+  const motors = comps.filter((c) => c.kit === 'motor' || c.kit === 'dc_machine');
   const hasMachine = !!project.machine && project.machine !== 'traffic';
   motors.forEach((m, i) => {
     const my = hasMachine
@@ -149,10 +151,54 @@ export function computeWiringLayout(project: WBProject): Map<string, WiringPlace
     map.set(m.id, { x: 1044, y: my, zone: 'field' });
   });
 
+  // Extended electronics / sensors / DAQ / DC-part / Digital IC modules arranged in clean bench rows inside/beside panel
+  const extraSet = new Set(ALL_EXTRA_KITS);
+  const extraPower = comps.filter(
+    (c) =>
+      extraSet.has(c.kit) &&
+      (c.kit === 'dc_supply' || c.kit === 'sig_source' || c.kit === 'gnd' || c.kit === 'transformer' || c.kit === 'bridge_rect' || c.kit === 'regulator'),
+  );
+  const extraBoard = comps.filter(
+    (c) =>
+      extraSet.has(c.kit) &&
+      c.kit !== 'dc_supply' &&
+      c.kit !== 'sig_source' &&
+      c.kit !== 'gnd' &&
+      c.kit !== 'transformer' &&
+      c.kit !== 'bridge_rect' &&
+      c.kit !== 'regulator' &&
+      c.kit !== 'dc_machine' &&
+      c.kit !== 'sensor' &&
+      c.kit !== 'dc_part',
+  );
+  const extraField = comps.filter((c) => c.kit === 'sensor' || c.kit === 'dc_part');
+
+  const dinOccupied = dinComps.length > 0;
+  extraPower.forEach((c, i) => {
+    const x = dinOccupied ? 140 + (i % 5) * 145 : 155 + (i % 5) * 154;
+    const y = dinOccupied ? 156 + Math.floor(i / 5) * 112 : 178 + Math.floor(i / 5) * 112;
+    map.set(c.id, { x, y, zone: 'din' });
+  });
+
+  const opOccupied = opComps.length > 0;
+  extraBoard.forEach((c, i) => {
+    const col = i % 5;
+    const row = Math.floor(i / 5);
+    const x = 152 + col * 154;
+    const y = (opOccupied ? 326 : 332) + row * 124;
+    map.set(c.id, { x, y: y > 375 && y < 440 ? 492 : y, zone: 'operator' });
+  });
+
+  extraField.forEach((c, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    map.set(c.id, { x: 966 + col * 136, y: 222 + row * 124, zone: 'field' });
+  });
+
   // Optional test instruments sit cleanly near the top-right
   const insts = comps.filter((c) => c.kit === 'multimeter' || c.kit === 'oscilloscope' || c.kit === 'clampmeter' || c.kit === 'logicanalyzer');
   insts.forEach((inst, i) => {
-    map.set(inst.id, { x: 1044, y: 120 + i * 140, zone: 'instrument' });
+    map.set(inst.id, { x: 1044, y: (extraField.length > 0 ? 440 : 120) + i * 140, zone: 'instrument' });
   });
 
   return map;
@@ -164,12 +210,24 @@ export function wiringLocalTerms(comp: WBComp): WireDef[] {
   const sz = WIRING_SIZE[comp.kit];
   switch (comp.kit) {
     case 'supply': {
-      const labels = ['L1', 'L2', 'L3', 'N', 'PE'];
-      labels.forEach((t, i) => {
-        const x = -40 + i * 20;
-        const isBot = t === 'N' || t === 'PE';
-        out.push({ comp: comp.id, term: t, label: t, x, y: isBot ? sz.h / 2 - 2 : -sz.h / 2 + 2, ox: 0, oy: isBot ? 1 : -1 });
-      });
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      if (is1Ph) {
+        const rows: [string, string, number, boolean][] = [
+          ['L1', 'L', -24, false],
+          ['N', 'N', 0, true],
+          ['PE', 'PE', 24, true],
+        ];
+        rows.forEach(([t, lbl, x, isBot]) => {
+          out.push({ comp: comp.id, term: t, label: lbl, x, y: isBot ? sz.h / 2 - 2 : -sz.h / 2 + 2, ox: 0, oy: isBot ? 1 : -1 });
+        });
+      } else {
+        const labels = ['L1', 'L2', 'L3', 'N', 'PE'];
+        labels.forEach((t, i) => {
+          const x = -40 + i * 20;
+          const isBot = t === 'N' || t === 'PE';
+          out.push({ comp: comp.id, term: t, label: t, x, y: isBot ? sz.h / 2 - 2 : -sz.h / 2 + 2, ox: 0, oy: isBot ? 1 : -1 });
+        });
+      }
       break;
     }
     case 'mcb': {
@@ -261,6 +319,19 @@ export function wiringLocalTerms(comp: WBComp): WireDef[] {
       [-40, -20, 0, 20, 40].forEach((x, i) => {
         out.push({ comp: comp.id, term: ['D0', 'D1', 'D2', 'D3', 'GND'][i], label: ['D0', 'D1', 'D2', 'D3', 'GND'][i], x, y: sz.h / 2 + 2, ox: 0, oy: 1 });
       });
+      break;
+    }
+    default: {
+      if (ALL_EXTRA_KITS.includes(comp.kit)) {
+        const box = EXTRA_BOX_SPEC[comp.kit] ?? sz;
+        const sx = sz.w / box.w;
+        const sy = sz.h / box.h;
+        return extraTerminalDefs(comp).map((t) => ({
+          ...t,
+          x: Math.round(t.x * sx),
+          y: Math.round(t.y * sy),
+        }));
+      }
       break;
     }
   }

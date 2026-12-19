@@ -10,6 +10,7 @@ import {
   type WBRuntime,
   type WBSolved,
 } from './model';
+import { ALL_EXTRA_KITS, extraTerminalDefs } from './electronicsData';
 
 interface Panel3DProps {
   project: WBProject;
@@ -215,6 +216,8 @@ interface DynamicRefs {
   animTime: number;
   selectionRing: THREE.Object3D | null;
   compRoots: Map<string, THREE.Object3D>;
+  extraGlows: { id: string; mat: THREE.MeshStandardMaterial; baseColor: number; variant: string; kind: 'led' | 'rgb' | 'bulb' | 'buzzer' | 'digital' }[];
+  extraRotors: { id: string; group: THREE.Object3D }[];
 }
 
 interface TermAnchor {
@@ -226,6 +229,7 @@ function layoutPositions(components: WBComp[]): {
   railPos: Map<string, THREE.Vector3>;
   opPos: Map<string, THREE.Vector3>;
   motorPos: Map<string, THREE.Vector3>;
+  benchPos: Map<string, THREE.Vector3>;
 } {
   const railComps = components.filter((c) => ['supply', 'mcb', 'fuse', 'contactor'].includes(c.kit));
   const opComps = components.filter((c) => ['pushbutton', 'lamp'].includes(c.kit));
@@ -266,7 +270,24 @@ function layoutPositions(components: WBComp[]): {
     motorPos.set(m.id, new THREE.Vector3(2.15 + i * 1.7, -1.68, 1.55));
   });
 
-  return { railPos, opPos, motorPos };
+  const dcMachines = components.filter((c) => c.kit === 'dc_machine');
+  dcMachines.forEach((m, i) => {
+    motorPos.set(m.id, new THREE.Vector3(2.15 + (motorComps.length + i) * 1.7, -1.68, 1.55));
+  });
+
+  const benchPos = new Map<string, THREE.Vector3>();
+  const benchComps = components.filter((c) => ALL_EXTRA_KITS.includes(c.kit) && c.kit !== 'dc_machine');
+  const cols = Math.min(6, Math.max(1, benchComps.length));
+  const dx = cols > 4 ? 1.18 : 1.38;
+  benchComps.forEach((c, i) => {
+    const col = i % 6;
+    const row = Math.floor(i / 6);
+    const x = (col - (Math.min(6, benchComps.length) - 1) / 2) * dx;
+    const y = railComps.length > 0 ? 0.15 - row * 1.15 : 1.15 - row * 1.18;
+    benchPos.set(c.id, new THREE.Vector3(x, y, 0.34));
+  });
+
+  return { railPos, opPos, motorPos, benchPos };
 }
 
 function disposeObject(obj: THREE.Object3D) {
@@ -332,6 +353,8 @@ export function Panel3D({
     animTime: 0,
     selectionRing: null,
     compRoots: new Map(),
+    extraGlows: [],
+    extraRotors: [],
   });
   const peTexRef = useRef<THREE.CanvasTexture | null>(null);
 
@@ -513,13 +536,15 @@ export function Panel3D({
       animTime: 0,
       selectionRing: null,
       compRoots: new Map(),
+      extraGlows: [],
+      extraRotors: [],
     };
     dynamicRef.current = dyn;
 
     const termMap = new Map<string, TermAnchor>();
     termMapRef.current = termMap;
     const interactiveMeshes: THREE.Object3D[] = [];
-    const { railPos, opPos, motorPos } = layoutPositions(project.components);
+    const { railPos, opPos, motorPos, benchPos } = layoutPositions(project.components);
 
     const addTag = (parent: THREE.Object3D, label: string, sub: string | undefined, x: number, y: number, z: number, w = 0.72, h = 0.27, accent = '#3fb950') => {
       const tex = makeLabelTexture(label, sub, '#10161d', '#e6edf3', accent);
@@ -547,13 +572,25 @@ export function Panel3D({
       if (comp.kit === 'supply') {
         const p = railPos.get(comp.id)!;
         root.position.copy(p);
-        const colors = [0xb4692f, 0x2d333b, 0x8b949e, 0x2563eb, 0x22c55e];
-        const terms = ['L1', 'L2', 'L3', 'N', 'PE'];
-        terms.forEach((t, i) => {
-          const tx = -0.36 + i * 0.18;
+        const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+        const vTxt = is1Ph ? `${comp.props.dcV ?? (comp.variant === '120V-1P' ? 120 : 230)}V 1~` : '415V';
+        const rows = is1Ph
+          ? [
+              { id: 'L1', color: 0xb4692f, tx: -0.24 },
+              { id: 'N', color: 0x2563eb, tx: 0 },
+              { id: 'PE', color: 0x22c55e, tx: 0.24 },
+            ]
+          : [
+              { id: 'L1', color: 0xb4692f, tx: -0.36 },
+              { id: 'L2', color: 0x2d333b, tx: -0.18 },
+              { id: 'L3', color: 0x8b949e, tx: 0 },
+              { id: 'N', color: 0x2563eb, tx: 0.18 },
+              { id: 'PE', color: 0x22c55e, tx: 0.36 },
+            ];
+        rows.forEach(({ id: t, color, tx }) => {
           const block = new THREE.Mesh(
-            new THREE.BoxGeometry(0.16, 0.86, 0.46),
-            new THREE.MeshStandardMaterial({ color: colors[i], roughness: 0.52, metalness: 0.08 }),
+            new THREE.BoxGeometry(is1Ph ? 0.2 : 0.16, 0.86, 0.46),
+            new THREE.MeshStandardMaterial({ color, roughness: 0.52, metalness: 0.08 }),
           );
           block.position.set(tx, 0, -0.02);
           block.castShadow = true;
@@ -564,7 +601,7 @@ export function Panel3D({
           addScrew(root, tx, -0.31, 0.22);
           termMap.set(`${comp.id}:${t}`, { pos: new THREE.Vector3(p.x + tx, p.y + (t === 'N' || t === 'PE' ? -0.38 : 0.38), p.z + 0.24), isTop: t !== 'N' && t !== 'PE' });
         });
-        addTag(root, '415V', 'L1 L2 L3 N PE', 0, 0.02, 0.24, 0.86, 0.3, '#60a5fa');
+        addTag(root, vTxt, is1Ph ? 'L · N · PE' : 'L1 L2 L3 N PE', 0, 0.02, 0.24, 0.86, 0.3, '#60a5fa');
       } else if (comp.kit === 'mcb') {
         const p = railPos.get(comp.id)!;
         root.position.copy(p);
@@ -924,6 +961,199 @@ export function Panel3D({
         termMap.set(`${comp.id}:V`, { pos: new THREE.Vector3(p.x - 0.08, p.y + 0.86, p.z), isTop: true });
         termMap.set(`${comp.id}:W`, { pos: new THREE.Vector3(p.x + 0.06, p.y + 0.86, p.z), isTop: true });
         termMap.set(`${comp.id}:PE`, { pos: new THREE.Vector3(p.x + 0.22, p.y + 0.7, p.z + 0.22), isTop: true });
+      } else if (comp.kit === 'dc_machine') {
+        const p = motorPos.get(comp.id)!;
+        root.position.copy(p);
+        const dcShellMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, metalness: 0.45, roughness: 0.36 });
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 1.25, 24), dcShellMat);
+        barrel.rotation.z = Math.PI / 2;
+        barrel.castShadow = true;
+        barrel.userData.compId = comp.id;
+        interactiveMeshes.push(barrel);
+        root.add(barrel);
+
+        const tBox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.7, 0.26, 0.48),
+          new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.25 }),
+        );
+        tBox.position.set(0, 0.68, 0);
+        tBox.userData.compId = comp.id;
+        root.add(tBox);
+        [-0.24, -0.08, 0.08, 0.24].forEach((tx, idx) => {
+          addScrew(root, tx, 0.82, 0);
+          termMap.set(`${comp.id}:${['A1', 'A2', 'F1', 'F2'][idx]}`, {
+            pos: new THREE.Vector3(p.x + tx, p.y + 0.84, p.z),
+            isTop: true,
+          });
+        });
+        termMap.set(`${comp.id}:PE`, { pos: new THREE.Vector3(p.x + 0.36, p.y + 0.68, p.z + 0.18), isTop: true });
+
+        const runRingMat = new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x22c55e, emissiveIntensity: 0, roughness: 0.3 });
+        const runRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.032, 10, 28), runRingMat);
+        runRing.rotation.y = Math.PI / 2;
+        runRing.position.x = -0.64;
+        root.add(runRing);
+
+        const shaftGroup = new THREE.Group();
+        shaftGroup.position.x = -0.64;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.56, 16), screwMat);
+        shaft.rotation.z = Math.PI / 2;
+        shaft.position.x = -0.22;
+        shaftGroup.add(shaft);
+        const comm = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 16), new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.78, roughness: 0.25 }));
+        comm.rotation.z = Math.PI / 2;
+        comm.position.x = -0.06;
+        shaftGroup.add(comm);
+        const marker = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.06), new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35 }));
+        marker.position.set(-0.36, 0.09, 0);
+        shaftGroup.add(marker);
+        root.add(shaftGroup);
+        dyn.motorShafts.push({ id: comp.id, group: shaftGroup, ringMat: runRingMat });
+        addTag(root, comp.label, `${comp.props.kw ?? 2.2}kW DC`, 0, 0.7, 0.26, 0.84, 0.26, '#38bdf8');
+      } else if (ALL_EXTRA_KITS.includes(comp.kit)) {
+        const p = benchPos.get(comp.id);
+        if (p) {
+          root.position.copy(p);
+          const colorMap: Record<string, number> = {
+            dc_supply: 0x1e293b,
+            sig_source: 0x312e81,
+            gnd: 0x14532d,
+            resistor: 0x92400e,
+            capacitor: 0x1e3a8a,
+            inductor: 0x78350f,
+            transformer: 0x475569,
+            diode: 0x111827,
+            transistor: 0x0f172a,
+            bridge_rect: 0x334155,
+            opamp: 0x0e7490,
+            filter_block: 0x4c1d95,
+            cond_block: 0x0f766e,
+            regulator: 0xb45309,
+            sensor: 0x0369a1,
+            daq_block: 0x065f46,
+            dc_part: 0x7c2d12,
+            el_comp: 0x1e1b4b,
+            el_switch: 0x3f3f46,
+            logic_gate: 0x1d4ed8,
+            digital_io: 0x0f766e,
+            flipflop: 0x6d28d9,
+            digital_msi: 0x0369a1,
+            digital_display: 0x090d16,
+          };
+          const modCol = colorMap[comp.kit] ?? 0x1e293b;
+          const isCylinder =
+            comp.kit === 'capacitor' ||
+            comp.kit === 'inductor' ||
+            (comp.kit === 'sensor' && comp.variant.startsWith('sensor-')) ||
+            (comp.kit === 'el_switch' && (comp.variant === 'bulb' || comp.variant === 'buzzer'));
+          const w = comp.kit === 'daq_block' || comp.kit === 'dc_supply' || comp.kit === 'digital_msi' ? 0.96 : 0.78;
+          const h = comp.kit === 'resistor' || comp.kit === 'diode' || comp.kit === 'gnd' ? 0.44 : 0.66;
+          const pcb = new THREE.Mesh(
+            new THREE.BoxGeometry(w + 0.08, h + 0.08, 0.08),
+            new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.5, metalness: 0.12 }),
+          );
+          pcb.position.z = -0.05;
+          pcb.userData.compId = comp.id;
+          interactiveMeshes.push(pcb);
+          root.add(pcb);
+
+          const isLit =
+            !!solved.analog[comp.id]?.ledOn ||
+            !!solved.digital[comp.id]?.active ||
+            !!solved.analog[comp.id]?.active;
+          const ledCol =
+            comp.variant === 'led-red' ? 0xef4444
+              : comp.variant === 'led-blue' ? 0x3b82f6
+                : comp.variant === 'led-yellow' ? 0xeab308
+                  : comp.variant === 'led-white' ? 0xf8fafc
+                    : comp.variant === 'rgb-led' ? 0xf472b6
+                      : comp.variant === 'bulb' ? 0xfde047
+                        : 0x22c55e;
+
+          const bodyMat = new THREE.MeshStandardMaterial({
+            color: comp.variant === 'bulb' && isLit ? 0xfde047 : modCol,
+            emissive: comp.variant === 'bulb' ? 0xfacc15 : comp.variant === 'buzzer' ? 0xf59e0b : 0x000000,
+            emissiveIntensity: (comp.variant === 'bulb' && !!solved.analog[comp.id]?.ledOn) ? 0.85 : 0,
+            roughness: 0.35,
+            metalness: 0.25,
+          });
+          const body = isCylinder
+            ? new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.42, 20), bodyMat)
+            : new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, h * 0.72, 0.22), bodyMat);
+          if (isCylinder) body.rotation.x = Math.PI / 2;
+          body.position.z = 0.12;
+          body.castShadow = true;
+          body.userData.compId = comp.id;
+          interactiveMeshes.push(body);
+          root.add(body);
+
+          if (comp.variant === 'bulb') {
+            dyn.extraGlows.push({ id: comp.id, mat: bodyMat, baseColor: 0xfde047, variant: comp.variant, kind: 'bulb' });
+          } else if (comp.variant === 'buzzer') {
+            dyn.extraGlows.push({ id: comp.id, mat: bodyMat, baseColor: 0xf59e0b, variant: comp.variant, kind: 'buzzer' });
+          }
+
+          if (comp.variant === 'dc-gen' || comp.variant === 'ac-gen') {
+            const rotor = new THREE.Group();
+            rotor.position.set(0, 0, 0.25);
+            const rBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.04), new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.3 }));
+            const rBar2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.32, 0.04), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3 }));
+            rotor.add(rBar, rBar2);
+            root.add(rotor);
+            dyn.extraRotors.push({ id: comp.id, group: rotor });
+          }
+
+          if ((comp.kit === 'diode' && (comp.variant === 'led' || comp.variant.startsWith('led-'))) || comp.variant === 'rgb-led' || (comp.kit === 'digital_io' && comp.variant === 'logic-out') || comp.kit === 'digital_display') {
+            const lensMat = new THREE.MeshStandardMaterial({
+              color: isLit ? ledCol : 0x1e293b,
+              emissive: ledCol,
+              emissiveIntensity: (comp.kit === 'diode' || comp.variant === 'rgb-led') ? (solved.analog[comp.id]?.ledOn ? 1.15 : 0) : (isLit ? 0.9 : 0),
+              roughness: 0.25,
+            });
+            const lens = new THREE.Mesh(
+              comp.kit === 'digital_display' ? new THREE.BoxGeometry(w * 0.56, h * 0.52, 0.08) : new THREE.SphereGeometry(0.11, 14, 14),
+              lensMat,
+            );
+            lens.position.set(0, 0, 0.26);
+            root.add(lens);
+            dyn.extraGlows.push({
+              id: comp.id,
+              mat: lensMat,
+              baseColor: ledCol,
+              variant: comp.variant,
+              kind: comp.variant === 'rgb-led' ? 'rgb' : comp.kit === 'diode' ? 'led' : 'digital',
+            });
+          }
+
+          if (comp.kit === 'regulator' || comp.kit === 'transistor') {
+            const tab = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.05), screwMat);
+            tab.position.set(0, h * 0.32, 0.14);
+            root.add(tab);
+          }
+
+          if (comp.kit === 'sensor' && comp.variant === 'shutoff-valve') {
+            const closed = comp.props.valveOpen === false;
+            const handle = new THREE.Mesh(
+              new THREE.BoxGeometry(0.42, 0.08, 0.08),
+              new THREE.MeshStandardMaterial({ color: closed ? 0xef4444 : 0x22c55e, roughness: 0.3 }),
+            );
+            handle.position.set(0, 0, 0.28);
+            handle.rotation.z = closed ? Math.PI / 2 : 0;
+            root.add(handle);
+          }
+
+          addTag(root, comp.label, comp.variant.slice(0, 12), 0, -h * 0.64, 0.08, w * 0.86, 0.22, '#38bdf8');
+          const tDefs = extraTerminalDefs(comp);
+          tDefs.forEach((t) => {
+            const tx = Math.max(-0.42, Math.min(0.42, (t.x / 68) * 0.42));
+            const ty = Math.max(-0.34, Math.min(0.34, -(t.y / 66) * 0.34));
+            addScrew(root, tx, ty, 0.04);
+            termMap.set(`${comp.id}:${t.term}`, {
+              pos: new THREE.Vector3(p.x + tx, p.y + ty, p.z + 0.06),
+              isTop: ty >= 0,
+            });
+          });
+        }
       }
 
       panelGroup.add(root);
@@ -1190,7 +1420,7 @@ export function Panel3D({
       const ca = compById.get(w.from.comp);
       const cb = compById.get(w.to.comp);
       const isPe = w.color === 'pe';
-      const isMotorLink = ca?.kit === 'motor' || cb?.kit === 'motor';
+      const isMotorLink = ca?.kit === 'motor' || cb?.kit === 'motor' || ca?.kit === 'dc_machine' || cb?.kit === 'dc_machine';
       const isKmOlDirect =
         ((ca?.kit === 'contactor' && cb?.kit === 'overload') || (cb?.kit === 'contactor' && ca?.kit === 'overload')) &&
         Math.abs(a.pos.x - b.pos.x) < 0.14 &&
@@ -1405,13 +1635,16 @@ export function Panel3D({
       // Update live mechanical states
       for (const m of dyn.motorShafts) {
         const st = slv.motors[m.id];
-        const isRev = !!st?.on && st.dir < 0;
-        const targetRing = st?.on ? 0.55 + 0.25 * Math.sin(now * 0.008) : 0;
+        const ast = slv.analog[m.id];
+        const on = !!st?.on || (!!ast?.active && (ast.rpm ?? 0) > 10);
+        const rpm = st?.on ? st.rpm : ast?.rpm ?? 0;
+        const isRev = on && (st ? st.dir < 0 : (ast?.dir ?? 1) < 0);
+        const targetRing = on ? 0.55 + 0.25 * Math.sin(now * 0.008) : 0;
         m.ringMat.emissiveIntensity += (targetRing - m.ringMat.emissiveIntensity) * Math.min(1, dt * 8);
-        m.ringMat.color.setHex(isRev ? 0xf59e0b : st?.on ? 0x4ade80 : 0x334155);
+        m.ringMat.color.setHex(isRev ? 0xf59e0b : on ? 0x4ade80 : 0x334155);
         m.ringMat.emissive.setHex(isRev ? 0xf59e0b : 0x22c55e);
-        if (st?.on) {
-          const omega = Math.max(1.2, ((st.rpm || 1450) / 1450) * 5.6);
+        if (on) {
+          const omega = Math.max(1.2, ((rpm || 1450) / 1450) * 5.6);
           m.group.rotation.x += dt * omega * (isRev ? -1 : 1);
         }
       }
@@ -1475,6 +1708,34 @@ export function Panel3D({
         lm.mat.emissiveIntensity = on ? 1.85 : 0.05;
         lm.light.intensity = on ? 1.4 : 0;
       }
+      for (const eg of dyn.extraGlows) {
+        const an = slv.analog[eg.id];
+        const dg = slv.digital[eg.id];
+        if (eg.kind === 'led' || eg.kind === 'bulb') {
+          const on = !!an?.ledOn;
+          eg.mat.emissiveIntensity = on ? (eg.kind === 'bulb' ? 0.95 : 1.15) : 0;
+          eg.mat.color.setHex(on ? eg.baseColor : (eg.kind === 'bulb' ? 0x3f3f46 : 0x1e293b));
+        } else if (eg.kind === 'rgb') {
+          const on = !!an?.ledOn;
+          const ch = (an?.physicalText ?? '').toUpperCase();
+          const mix = on
+            ? (((ch.includes('R') ? 0xff : 0x18) << 16) | ((ch.includes('G') ? 0xff : 0x18) << 8) | (ch.includes('B') ? 0xff : 0x18))
+            : 0x1e293b;
+          eg.mat.color.setHex(mix);
+          eg.mat.emissive.setHex(on ? mix : 0x000000);
+          eg.mat.emissiveIntensity = on ? 1.1 : 0;
+        } else if (eg.kind === 'buzzer') {
+          const on = !!an?.active;
+          eg.mat.emissiveIntensity = on ? 0.55 + 0.45 * Math.sin(now * 0.028) : 0;
+        } else {
+          const on = !!dg?.active || !!an?.active;
+          eg.mat.emissiveIntensity = on ? 0.9 : 0;
+          eg.mat.color.setHex(on ? eg.baseColor : 0x1e293b);
+        }
+      }
+      for (const er of dyn.extraRotors) {
+        if (slv.analog[er.id]?.active) er.group.rotation.z -= dt * 4.5;
+      }
       for (const b of dyn.buttonCaps) {
         const pressed = !!rt.pressed[b.id];
         if (b.variant === 'selector') {
@@ -1491,7 +1752,7 @@ export function Panel3D({
         if (dyn.tankFloatHigh) dyn.tankFloatHigh.emissiveIntensity = lvl >= 96 ? 1.5 : 0.12;
         if (dyn.tankFloatLow) dyn.tankFloatLow.emissiveIntensity = lvl <= 26 ? 1.5 : 0.12;
       }
-      const anyActive = Object.values(slv.motors).some((m) => m.on) || Object.values(slv.coils).some(Boolean);
+      const anyActive = Object.values(slv.motors).some((m) => m.on) || Object.values(slv.coils).some(Boolean) || Object.values(slv.analog).some((a) => a.active);
       if (anyActive) dyn.animTime += dt;
       if (dyn.pumpImpeller && anyActive) {
         dyn.pumpImpeller.rotation.z -= dt * 8.5;

@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import gsap from 'gsap';
+import { ALL_EXTRA_KITS } from './electronicsData';
+import { ElectronicEditPanel } from './ElectronicEditPanel';
+import { BomNetlistModal, CalculatorsModal } from './ToolsModals';
 import {
   ArrowLeft,
   BookOpen,
   Box,
   Cable,
+  Calculator,
   Camera,
   ChevronDown,
   CircuitBoard,
   Copy,
   Download,
   Droplets,
+  FileSpreadsheet,
   FolderOpen,
   Gauge,
   Grid3X3,
@@ -91,7 +96,7 @@ const DRAFT_KEY = 'voltlab.editor.draft';
 const SOUND_KEY = 'voltlab.workbench.sound';
 
 type NavMenu = null | 'view' | 'tools';
-type ToolModal = null | 'add' | 'drc' | 'faults' | 'log';
+type ToolModal = null | 'add' | 'drc' | 'faults' | 'log' | 'bom' | 'calc';
 type LogKind = 'info' | 'ok' | 'warn' | 'bad' | 'wire';
 type FaultKind = 'overload' | 'short' | 'overvoltage' | 'phaseLoss' | 'fuse';
 
@@ -133,7 +138,7 @@ function isValidProject(value: unknown): value is WBProject {
   return typeof v.name === 'string' && Array.isArray(v.components) && Array.isArray(v.wires);
 }
 
-const VALID_KITS: Kit[] = ['supply', 'mcb', 'contactor', 'overload', 'pushbutton', 'lamp', 'motor', 'fuse', 'multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer'];
+const VALID_KITS: Kit[] = ['supply', 'mcb', 'contactor', 'overload', 'pushbutton', 'lamp', 'motor', 'fuse', 'multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer', ...ALL_EXTRA_KITS];
 const INSTRUMENT_KITS: Kit[] = ['multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer'];
 const isInstrument = (kit: Kit) => INSTRUMENT_KITS.includes(kit);
 
@@ -330,6 +335,7 @@ export function Workbench({
   const [simSpeed, setSimSpeed] = useState(1);
   const simSpeedRef = useRef(1);
   const [instrumentId, setInstrumentId] = useState<string | null>(null);
+  const [quickMeterOpen, setQuickMeterOpen] = useState(false);
   const [libQuery, setLibQuery] = useState('');
   const [libCat, setLibCat] = useState('power');
   const [navMenu, setNavMenu] = useState<NavMenu>(null);
@@ -383,6 +389,10 @@ export function Workbench({
 
   const [clock, setClock] = useState(0);
   const clockRef = useRef(0);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const oscOpenRef = useRef(false);
+  oscOpenRef.current = !!instrumentId && project.components.some((c) => c.id === instrumentId && c.kit === 'oscilloscope');
   const [logs, setLogs] = useState<WBLog[]>([
     { id: 0, sim: 0, kind: 'info', text: boot.project.components.length > 0 ? `Loaded ${boot.project.name}: ${boot.project.components.length} parts, ${boot.project.wires.length} wires.` : 'Blank sheet ready. Add parts from the library to start a new circuit.' },
   ]);
@@ -465,11 +475,13 @@ export function Workbench({
     playSound('click');
   }, [addLog, setProjectBoth]);
 
+  const digitalMemRef = useRef<Record<string, { prevClk: boolean; val: number }>>({});
+
   const solved = useMemo(
-    () => solve(project, runtime, settings, prevSolvedRef.current?.coils),
-    // prevSolvedRef supplies the relay-memory hint; runtime/project changes trigger a fresh solve.
+    () => solve(project, { ...runtime, digitalMem: digitalMemRef.current }, settings, prevSolvedRef.current?.coils, clock),
+    // prevSolvedRef/digitalMemRef supply relay & edge-trigger state; clock advances clocks & timers when active.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project, runtime, settings],
+    [project, runtime, settings, clock],
   );
   const liveSolvedRef = useRef<WBSolved | null>(null);
   liveSolvedRef.current = solved;
@@ -561,13 +573,18 @@ export function Workbench({
       const now = performance.now();
       const dt = Math.min(0.15, Math.max(0, (now - lastTickRef.current) / 1000)) * simSpeedRef.current;
       lastTickRef.current = now;
+      const prevSec = Math.floor(clockRef.current);
+      const prevQuarter = Math.floor(clockRef.current * 8);
       clockRef.current += dt;
-      setClock(clockRef.current);
-
       const proj = projectRef.current;
+      const hasTimedDig = proj.components.some((c) => (c.kit === 'digital_io' && c.variant === 'clock') || (c.kit === 'el_comp' && (c.variant === 'ic-555' || c.variant === 'timer-delay')));
+      if (oscOpenRef.current || (modeRef.current === 'run' && (hasTimedDig ? Math.floor(clockRef.current * 8) !== prevQuarter : Math.floor(clockRef.current) !== prevSec))) {
+        setClock(clockRef.current);
+      }
+
       const rt = runtimeRef.current;
       const st = settingsRef.current;
-      const sol = solve(proj, rt, st, liveSolvedRef.current?.coils);
+      const sol = solve(proj, { ...rt, digitalMem: digitalMemRef.current }, st, liveSolvedRef.current?.coils, clockRef.current);
 
       // 1. Short circuit: tripping is instantaneous.
       if (sol.shortCircuit) {
@@ -1105,6 +1122,7 @@ export function Workbench({
 
   const resetRuntimeOnly = useCallback((message: string) => {
     prevSolvedRef.current = null;
+    digitalMemRef.current = {};
     revTimerRef.current = { phase: 'idle', left: 0 };
     setRevTimerUi({ phase: 'idle', left: 0 });
     updateRuntime(() => defaultRuntime());
@@ -1181,6 +1199,7 @@ export function Workbench({
     futureRef.current = [];
     bumpHist();
     prevSolvedRef.current = null;
+    digitalMemRef.current = {};
     setProjectBoth(next);
     setSettingsBoth(DEFAULT_SETTINGS);
     revTimerRef.current = { phase: 'idle', left: 0 };
@@ -1432,7 +1451,7 @@ export function Workbench({
       return;
     }
     // Circuit buttons and switches work in every mode: tap them on the schematic itself.
-    if (comp.kit === 'pushbutton') {
+    if (comp.kit === 'pushbutton' || (comp.kit === 'el_switch' && comp.variant === 'el-pushbutton') || (comp.kit === 'digital_io' && comp.variant === 'sender-button')) {
       ensureAudio();
       playSound('click');
       if (comp.variant === 'estop' || comp.variant === 'selector' || comp.variant === 'float-no' || comp.variant === 'float-nc') {
@@ -1464,6 +1483,20 @@ export function Workbench({
       } else if (comp.kit === 'contactor' && runtimeRef.current.contactorTripped[comp.id]) {
         updateRuntime((r) => ({ ...r, contactorTripped: { ...r.contactorTripped, [comp.id]: false } }));
         addLog('ok', `Contactor ${shortName(comp.label)} reset.`);
+        playSound('click');
+      } else if (comp.kit === 'el_switch' && comp.variant === 'el-switch') {
+        liveProps(comp.id, { switchClosed: !comp.props.switchClosed });
+        playSound('click');
+      } else if (comp.kit === 'el_switch' && comp.variant === 'dpdt-switch') {
+        liveProps(comp.id, { dpdtPos: comp.props.dpdtPos ? 0 : 1 });
+        playSound('click');
+      } else if (comp.kit === 'digital_io' && comp.variant === 'sender-switch') {
+        const on = !runtimeRef.current.pressed[comp.id];
+        updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [comp.id]: on } }));
+        playSound('click');
+      } else if (comp.kit === 'digital_io' && comp.variant === 'seg7-switch') {
+        const nextDigit = ((comp.props.segDigit ?? 0) + 1) & 0xf;
+        liveProps(comp.id, { segDigit: nextDigit });
         playSound('click');
       }
     }
@@ -1992,6 +2025,12 @@ export function Workbench({
                   <button type="button" onClick={() => { setNavMenu(null); setToolModal('log'); }}>
                     <Gauge size={14} /> Event Log <b className="wb-pop-count">{logs.length}</b>
                   </button>
+                  <button type="button" onClick={() => { setNavMenu(null); setToolModal('bom'); }}>
+                    <FileSpreadsheet size={14} /> BOM &amp; Netlist
+                  </button>
+                  <button type="button" onClick={() => { setNavMenu(null); setToolModal('calc'); }}>
+                    <Calculator size={14} /> Calculators
+                  </button>
                 </div>
 
                 <div className="wb-pop-section">
@@ -2080,6 +2119,27 @@ export function Workbench({
         </button>
         <button type="button" className="wb-act-btn" onClick={rotateSelected} disabled={!activeComp} title="Rotate 90° (R)">
           <RotateCw size={14} /><span>Rotate</span>
+        </button>
+        <button
+          type="button"
+          className={`wb-act-btn wb-act-meter ${quickMeterOpen || popupComp?.kit === 'multimeter' ? 'on' : ''}`}
+          onClick={() => {
+            if (popupComp?.kit === 'multimeter') {
+              setInstrumentId(null);
+              setQuickMeterOpen(false);
+            } else if (quickMeterOpen) {
+              setQuickMeterOpen(false);
+            } else {
+              const existingDmm = project.components.find((c) => c.kit === 'multimeter');
+              if (existingDmm) setInstrumentId(existingDmm.id);
+              else setQuickMeterOpen(true);
+              setProbePick(true);
+            }
+            playSound('click');
+          }}
+          title="Open smart multimeter (V / A / Ω / Continuity / Diode)"
+        >
+          <Gauge size={14} /><span>Meter</span>
         </button>
         {(activeComp || activeWire) && (
           <button type="button" className="wb-act-btn wb-edit-btn" onClick={() => setEditOpen(true)} title="Edit electrical properties">
@@ -2192,6 +2252,7 @@ export function Workbench({
               hoverWorld={hoverWorld}
               hoverTerm={hoverTerm}
               probes={probes}
+              meterMode={meterMode}
               gridOn={gridOn}
               zoom={zoom}
               pan={pan}
@@ -2765,27 +2826,78 @@ export function Workbench({
                     </>
                   )}
 
-                  {activeComp.kit === 'supply' && (
-                    <>
-                      <div className="wb-num-row">
+                  {activeComp.kit === 'supply' && (() => {
+                    const is1Ph = activeComp.variant === '230V-1P' || activeComp.variant === '120V-1P';
+                    const supV = is1Ph ? (activeComp.props.dcV ?? (activeComp.variant === '120V-1P' ? 120 : 230)) : settings.supplyV;
+                    return (
+                      <>
                         <label className="wb-field">
-                          <span>Supply voltage (V~)</span>
-                          <input type="number" min={110} max={690} step={1} value={settings.supplyV} onChange={(e) => setSettingsBoth({ ...settings, supplyV: clamp(Number(e.target.value) || 415, 110, 690) })} />
+                          <span>Supply topology</span>
+                          <select
+                            value={activeComp.variant}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === '230V-1P') changeCompVariant(activeComp.id, v, { dcV: 230, freqHz: 50 });
+                              else if (v === '120V-1P') changeCompVariant(activeComp.id, v, { dcV: 120, freqHz: 60 });
+                              else changeCompVariant(activeComp.id, '415V', { dcV: undefined, freqHz: 50 });
+                            }}
+                          >
+                            <option value="415V">3P + N + PE (415 V 3~)</option>
+                            <option value="230V-1P">1P + N + PE (230 V 1~)</option>
+                            <option value="120V-1P">1P + N + PE (120 V 1~)</option>
+                          </select>
                         </label>
-                        <label className="wb-field">
-                          <span>Load factor (%)</span>
-                          <input type="number" min={0} max={250} step={5} value={Math.round(settings.loadPct * 100)} onChange={(e) => setSettingsBoth({ ...settings, loadPct: clamp((Number(e.target.value) || 0) / 100, 0, 2.5) })} />
+                        <div className="wb-num-row">
+                          <label className="wb-field">
+                            <span>{is1Ph ? 'Single-phase voltage (V~)' : 'Supply voltage (V~)'}</span>
+                            <input
+                              type="number"
+                              min={is1Ph ? 12 : 110}
+                              max={is1Ph ? 277 : 690}
+                              step={1}
+                              value={supV}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || (is1Ph ? 230 : 415);
+                                if (is1Ph) liveProps(activeComp.id, { dcV: clamp(val, 12, 277) });
+                                else setSettingsBoth({ ...settings, supplyV: clamp(val, 110, 690) });
+                              }}
+                            />
+                          </label>
+                          <label className="wb-field">
+                            <span>Load factor (%)</span>
+                            <input type="number" min={0} max={250} step={5} value={Math.round(settings.loadPct * 100)} onChange={(e) => setSettingsBoth({ ...settings, loadPct: clamp((Number(e.target.value) || 0) / 100, 0, 2.5) })} />
+                          </label>
+                        </div>
+                        <label className="wb-field range">
+                          <span>Supply slider <b>{supV} V</b></span>
+                          <input
+                            type="range"
+                            min={is1Ph ? 12 : 110}
+                            max={is1Ph ? 277 : 690}
+                            step={1}
+                            value={supV}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (is1Ph) liveProps(activeComp.id, { dcV: val });
+                              else setSettingsBoth({ ...settings, supplyV: val });
+                            }}
+                          />
                         </label>
-                      </div>
-                      <label className="wb-field range">
-                        <span>Supply slider <b>{settings.supplyV} V</b></span>
-                        <input type="range" min={110} max={690} step={1} value={settings.supplyV} onChange={(e) => setSettingsBoth({ ...settings, supplyV: Number(e.target.value) })} />
-                      </label>
-                      <div className="wb-live-grid">
-                        <div><span>Line voltage</span><b className={runtime.overvoltage ? 'bad' : ''}>{solved.lineV.toFixed(0)} V</b></div>
-                        <div><span>Phase voltage</span><b>{(solved.lineV / Math.sqrt(3)).toFixed(0)} V</b></div>
-                      </div>
-                    </>
+                        <div className="wb-live-grid">
+                          <div><span>Line voltage</span><b className={runtime.overvoltage ? 'bad' : ''}>{solved.lineV.toFixed(0)} V</b></div>
+                          <div><span>Phase voltage</span><b>{solved.phaseV.toFixed(0)} V</b></div>
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                  {ALL_EXTRA_KITS.includes(activeComp.kit) && (
+                    <ElectronicEditPanel
+                      comp={activeComp}
+                      solved={solved}
+                      onUpdate={(patch) => liveProps(activeComp.id, patch)}
+                      onChangeVariant={(variant, patch) => changeCompVariant(activeComp.id, variant, patch)}
+                    />
                   )}
 
                   {isInstrument(activeComp.kit) && (
@@ -2918,7 +3030,7 @@ export function Workbench({
               <div className="wb-lib-cats" role="group" aria-label="Library category">
                 {LIBRARY.map((g) => (
                   <button key={g.key} type="button" className={libCat === g.key && !libQuery ? 'on' : ''} onClick={() => { setLibCat(g.key); setLibQuery(''); }}>
-                    {g.title.split(' ')[0]}
+                    {g.shortTitle ?? g.title.split(' ')[0]}
                   </button>
                 ))}
               </div>
@@ -3042,32 +3154,49 @@ export function Workbench({
         </div>
       )}
 
-      {popupComp && (
-        <div className="wb-inst-popup" role="dialog" aria-label={`${popupComp.label} instrument panel`}>
+      {toolModal === 'bom' && (
+        <BomNetlistModal
+          project={project}
+          solved={solved}
+          onClose={() => setToolModal(null)}
+          onSelectComp={(id) => {
+            setSelected(id);
+            setSelectedWire(null);
+            setEditOpen(true);
+          }}
+        />
+      )}
+
+      {toolModal === 'calc' && (
+        <CalculatorsModal onClose={() => setToolModal(null)} />
+      )}
+
+      {(popupComp || quickMeterOpen) && (
+        <div className="wb-inst-popup" role="dialog" aria-label={popupComp ? `${popupComp.label} instrument panel` : 'Smart multimeter panel'}>
           <div className="wb-inst-popup-head">
-            <span className="wb-kicker">INSTRUMENT · {popupComp.label}</span>
-            <button type="button" className="wb-modal-close" onClick={() => setInstrumentId(null)} aria-label="Close instrument panel"><X size={15} /></button>
+            <span className="wb-kicker">{popupComp ? `INSTRUMENT · ${popupComp.label}` : 'POCKET INSTRUMENT · VL-850'}</span>
+            <button type="button" className="wb-modal-close" onClick={() => { setInstrumentId(null); setQuickMeterOpen(false); setProbePick(false); }} aria-label="Close instrument panel"><X size={15} /></button>
           </div>
           <div className="wb-inst-popup-body">
-            {popupComp.kit === 'multimeter' && (
+            {(!popupComp || popupComp.kit === 'multimeter') && (
               <Multimeter
                 project={project}
                 solved={solved}
-                probes={meterProbes}
+                probes={popupComp ? meterProbes : probes}
                 mode={meterMode}
                 onMode={(m) => { setMeterMode(m); setProbePick(true); playSound('click'); }}
                 onClear={() => { setProbes([]); setProbePick(false); playSound('click'); }}
                 onSwap={() => { setProbes((p) => (p.length < 2 ? p : [p[1], p[0]])); playSound('click'); }}
               />
             )}
-            {popupComp.kit === 'oscilloscope' && <Oscilloscope solved={solved} clock={clock} />}
-            {popupComp.kit === 'clampmeter' && <ClampMeter project={project} solved={solved} probes={clampProbe ? [clampProbe] : []} />}
-            {popupComp.kit === 'logicanalyzer' && <LogicAnalyzer project={project} solved={solved} runtime={runtime} />}
+            {popupComp?.kit === 'oscilloscope' && <Oscilloscope solved={solved} clock={clock} />}
+            {popupComp?.kit === 'clampmeter' && <ClampMeter project={project} solved={solved} probes={clampProbe ? [clampProbe] : []} />}
+            {popupComp?.kit === 'logicanalyzer' && <LogicAnalyzer project={project} solved={solved} runtime={runtime} />}
           </div>
           <p className="wb-inst-popup-note">
             {wiredProbes.length > 0
               ? `Probes wired to ${wiredProbes.map((p) => wireName(project, p)).join(' · ')}.`
-              : 'Wire the instrument terminals to the circuit to measure live values.'}
+              : 'Tap any two terminals on the canvas to touch RED and BLACK probes.'}
           </p>
         </div>
       )}
@@ -3090,19 +3219,26 @@ function terminalVoltageClass(solved: WBSolved, compId: string, term: string): s
   const root = solved.roots[`${compId}:${term}`];
   if (!root) return '';
   if (solved.rootPhase[root]) return 'live';
-  if (root === solved.neutralRoot) return 'neutral';
+  if (root === solved.neutralRoot || solved.nodeV[root] === 0) return 'neutral';
+  if ((solved.nodeV[root] !== undefined && Math.abs(solved.nodeV[root]) > 0.05) || (solved.nodeAcV[root] ?? 0) > 0.05) return 'live';
   return '';
 }
 
 function netVoltageText(project: WBProject, solved: WBSolved, ref: WBTerminal): string {
   const c = project.components.find((x) => x.id === ref.comp);
   if (!c) return '0.0 V';
-  const supply = project.components.find((x) => x.kit === 'supply');
-  if (!supply) return '0.0 V';
   const root = solved.roots[`${ref.comp}:${ref.term}`];
   if (!root) return '0.0 V';
   const phase = solved.rootPhase[root];
   if (phase) return `${Math.round(solved.phaseV * 10) / 10} V~ to N`;
+  if (solved.nodeAcV[root] !== undefined && solved.nodeAcV[root] > 0.05) {
+    const f = solved.nodeFreq[root];
+    return `${solved.nodeAcV[root].toFixed(2)} V~${f ? ` @ ${f} Hz` : ''}`;
+  }
+  if (solved.nodeV[root] !== undefined) {
+    const v = solved.nodeV[root];
+    return `${v >= 0 ? '+' : ''}${v.toFixed(2)} V DC`;
+  }
   if (root === solved.neutralRoot) return '0.0 V (neutral)';
   return '0.0 V (floating)';
 }

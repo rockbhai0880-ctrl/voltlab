@@ -38,6 +38,9 @@ import {
   IecOverload3P,
   IecTermMark,
 } from './IecSymbols';
+import { ALL_EXTRA_KITS } from './electronicsData';
+import { ElectronicSchematicSymbol, ElectronicWiringArt } from './ElectronicSymbols';
+import { meterReading, type MeterMode } from './Instruments';
 
 export interface TermRef extends WBTerminal {
   x: number;
@@ -57,6 +60,7 @@ interface Props {
   hoverWorld: { x: number; y: number } | null;
   hoverTerm: WBTerminal | null;
   probes: WBTerminal[];
+  meterMode?: MeterMode;
   gridOn: boolean;
   zoom: number;
   pan: { x: number; y: number };
@@ -221,7 +225,21 @@ function wireGeometry(
 
 /* ----------------------------- device artwork ------------------------------ */
 
-function InstrumentArt({ comp, solved, wiring }: { comp: WBComp; solved: WBSolved; wiring: boolean }) {
+function InstrumentArt({
+  comp,
+  solved,
+  wiring,
+  project,
+  probes,
+  meterMode = 'V',
+}: {
+  comp: WBComp;
+  solved: WBSolved;
+  wiring: boolean;
+  project?: WBProject;
+  probes?: WBTerminal[];
+  meterMode?: MeterMode;
+}) {
   const { w, h } = BOX_SPEC[comp.kit];
   const motor = Object.values(solved.motors).find((m) => m.on);
   const lineV = motor?.voltage ?? solved.lineV;
@@ -229,20 +247,36 @@ function InstrumentArt({ comp, solved, wiring }: { comp: WBComp; solved: WBSolve
   const body = wiring ? 'url(#wbDevDark)' : '#0c1b2c';
   const edge = wiring ? '#6b8199' : '#4d7a9e';
   if (comp.kit === 'multimeter') {
+    const reading = project ? meterReading(project, solved, probes ?? [], meterMode) : null;
+    const hasProbes = (probes?.length ?? 0) >= 2;
+    const dispText = hasProbes && reading ? `${reading.text} ${reading.unit}`.trim() : '---';
+    const modeTag =
+      meterMode === 'diode'
+        ? '→| DIODE'
+        : meterMode === 'cont'
+          ? '•))) CONT'
+          : meterMode === 'Ω'
+            ? 'Ω OHMS'
+            : meterMode === 'A'
+              ? (reading?.ac ? '~ A AUTO' : '⎓ A AUTO')
+              : (reading?.ac ? '~ V AUTO' : '⎓ V AUTO');
+    const dialDeg = meterMode === 'V' ? -45 : meterMode === 'A' ? -15 : meterMode === 'Ω' ? 18 : meterMode === 'cont' ? 48 : 78;
     return (
       <g filter={wiring ? 'url(#wbShadow)' : undefined}>
         <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={14} fill={body} stroke={edge} strokeWidth={1.8} />
         <rect x={-w / 2 + 8} y={-h / 2 + 8} width={w - 16} height={20} rx={5} fill="#253a50" />
         <text x={0} y={-h / 2 + 22} textAnchor="middle" fontSize={7.4} fill="#dbe9f6" fontWeight={800} letterSpacing="0.08em">VL-850 DMM</text>
         <rect x={-w / 2 + 10} y={-h / 2 + 34} width={w - 20} height={42} rx={6} fill="#b9c79a" stroke="#1b2a33" strokeWidth={1.8} />
-        <text x={w / 2 - 16} y={-h / 2 + 49} textAnchor="end" fontSize={6.5} fill="#2d3f20" fontWeight={800}>~ AC AUTO</text>
-        <text x={w / 2 - 16} y={-h / 2 + 67} textAnchor="end" fontSize={17} fill="#16220e" fontWeight={800} fontFamily="var(--mono)">{lineV.toFixed(0)} V</text>
+        <text x={w / 2 - 16} y={-h / 2 + 49} textAnchor="end" fontSize={6.2} fill="#2d3f20" fontWeight={800}>{modeTag}</text>
+        <text x={w / 2 - 16} y={-h / 2 + 67} textAnchor="end" fontSize={dispText.length > 7 ? 12.5 : 15.5} fill="#16220e" fontWeight={800} fontFamily="var(--mono)">{dispText}</text>
         <circle cx={-12} cy={18} r={20} fill="#0a1622" stroke={wiring ? '#50657c' : '#3f5f7c'} strokeWidth={2} />
         <circle cx={-12} cy={18} r={13} fill="#16283a" stroke="#8aa0b7" strokeWidth={1.4} />
-        <line x1={-12} y1={18} x2={-12} y2={7} stroke="#fbbf24" strokeWidth={2.6} strokeLinecap="round" />
-        <text x={-12} y={40} textAnchor="middle" fontSize={6.4} fill="#9fb4ca" fontWeight={700}>DIAL</text>
+        <g transform={`translate(-12 18) rotate(${dialDeg})`}>
+          <line x1={0} y1={0} x2={0} y2={-11} stroke="#fbbf24" strokeWidth={2.6} strokeLinecap="round" />
+        </g>
+        <text x={-12} y={40} textAnchor="middle" fontSize={6.2} fill="#9fb4ca" fontWeight={700}>{meterMode.toUpperCase()}</text>
         <circle cx={24} cy={8} r={8} fill="#7f1d1d" stroke="#fca5a5" strokeWidth={1.4} />
-        <text x={24} y={11} textAnchor="middle" fontSize={6.5} fill="#fff" fontWeight={800}>V</text>
+        <text x={24} y={11} textAnchor="middle" fontSize={6.5} fill="#fff" fontWeight={800}>V/Ω</text>
         <circle cx={24} cy={30} r={8} fill="#0a1622" stroke="#cbd5e1" strokeWidth={1.4} />
         <text x={24} y={33} textAnchor="middle" fontSize={5.8} fill="#e2e8f0" fontWeight={800}>COM</text>
         <text x={0} y={h / 2 - 4} textAnchor="middle" fontSize={7.2} fill="#cfe0f3" fontWeight={700}>{comp.label}</text>
@@ -310,21 +344,24 @@ export function SchematicArtClassic({ comp, solved, runtime }: { comp: WBComp; s
   const labelY = h / 2 + 18;
 
   switch (comp.kit) {
-    case 'supply':
+    case 'supply': {
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      const vTxt = is1Ph ? `${comp.props.dcV ?? (comp.variant === '120V-1P' ? 120 : 230)} V` : '415 V';
       return (
         <g>
           <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={12} fill="#0c1b2c" stroke="#3b82f6" strokeWidth={1.8} />
-          <text x={-46} y={-58} fontSize={9} fill="#7dd3fc" fontWeight={800} letterSpacing="0.08em">3~ SUPPLY</text>
-          <text x={-46} y={-42} fontSize={8} fill="#9fb4ca">415 V · 50 Hz</text>
+          <text x={-46} y={-58} fontSize={9} fill="#7dd3fc" fontWeight={800} letterSpacing="0.08em">{is1Ph ? '1~ SUPPLY' : '3~ SUPPLY'}</text>
+          <text x={-46} y={-42} fontSize={8} fill="#9fb4ca">{vTxt} · {comp.props.freqHz ?? 50} Hz</text>
           <path d="M -44 -8 q 9 -16 18 0 t 18 0 t 18 0" fill="none" stroke="#60a5fa" strokeWidth={2} />
-          <path d="M -44 14 q 9 -16 18 0 t 18 0 t 18 0" fill="none" stroke="#60a5fa" strokeWidth={2} opacity={0.55} />
+          {!is1Ph && <path d="M -44 14 q 9 -16 18 0 t 18 0 t 18 0" fill="none" stroke="#60a5fa" strokeWidth={2} opacity={0.55} />}
           <text x={-46} y={44} fontSize={8.5} fill="#e2e8f0" fontWeight={700}>{comp.label}</text>
-          <text x={-46} y={60} fontSize={7.5} fill="#7f93a8">L1 L2 L3 · N · PE</text>
-          {['L1', 'L2', 'L3', 'N', 'PE'].map((t, i) => (
-            <text key={t} x={38} y={[-58, -26, 6, 42, 74][i] + 3} fontSize={7} fill="#8fa6bd" fontWeight={700}>{t}</text>
+          <text x={-46} y={60} fontSize={7.5} fill="#7f93a8">{is1Ph ? 'L · N · PE' : 'L1 L2 L3 · N · PE'}</text>
+          {(is1Ph ? [['L', -48], ['N', 12], ['PE', 56]] : [['L1', -58], ['L2', -26], ['L3', 6], ['N', 42], ['PE', 74]]).map(([t, y]) => (
+            <text key={String(t)} x={38} y={Number(y) + 3} fontSize={7} fill="#8fa6bd" fontWeight={700}>{t}</text>
           ))}
         </g>
       );
+    }
     case 'mcb': {
       const open = !!runtime.mcbOpen[id];
       return (
@@ -467,11 +504,13 @@ export function SchematicArt({ comp, solved, runtime }: { comp: WBComp; solved: 
 
   switch (comp.kit) {
     case 'supply': {
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      const vTxt = is1Ph ? `${comp.props.dcV ?? (comp.variant === '120V-1P' ? 120 : 230)} V` : '415 V';
       return (
         <g>
           <path d="M -34 -40 q 8 -16 16 0 t 16 0 t 16 0" fill="none" stroke="#60a5fa" strokeWidth={2} />
-          <text x={0} y={-16} textAnchor="middle" fontSize={12} fill={LA_STROKE} fontWeight={800}>3~ 415 V</text>
-          <text x={0} y={2} textAnchor="middle" fontSize={8.5} fill={LA_DIM}>50 Hz · L1 L2 L3 N PE</text>
+          <text x={0} y={-16} textAnchor="middle" fontSize={12} fill={LA_STROKE} fontWeight={800}>{is1Ph ? `1~ ${vTxt}` : '3~ 415 V'}</text>
+          <text x={0} y={2} textAnchor="middle" fontSize={8.5} fill={LA_DIM}>{comp.props.freqHz ?? 50} Hz · {is1Ph ? 'L N PE' : 'L1 L2 L3 N PE'}</text>
           <SideLabel text={comp.label} x={lx + 4} y={0} />
         </g>
       );
@@ -678,7 +717,21 @@ function RemoteSchArt({ project, comp, solved, runtime, timerLeft }: { project: 
 }
 
 /** Standard IEC 60617 drafting symbols. Geometry matches schematic.ts OFF table 1:1. */
-function SchematicLineArt({ comp, solved, runtime, project }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime; project: WBProject }) {
+function SchematicLineArt({
+  comp,
+  solved,
+  runtime,
+  project,
+  probes,
+  meterMode,
+}: {
+  comp: WBComp;
+  solved: WBSolved;
+  runtime: WBRuntime;
+  project: WBProject;
+  probes?: WBTerminal[];
+  meterMode?: MeterMode;
+}) {
   const id = comp.id;
   const coilOn = !!solved.coils[id];
   const motor = solved.motors[id];
@@ -690,12 +743,14 @@ function SchematicLineArt({ comp, solved, runtime, project }: { comp: WBComp; so
   switch (comp.kit) {
     case 'supply': {
       if (Object.keys(terms).some((k) => k.startsWith(`${id}:`))) return null;
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      const vTxt = is1Ph ? `${comp.props.dcV ?? (comp.variant === '120V-1P' ? 120 : 230)} V` : '415 V';
       return (
         <g>
           <circle cx={0} cy={0} r={28} fill={IEC.bg} stroke={IEC.ink} strokeWidth={IEC.sw} />
-          <text x={0} y={-1} textAnchor="middle" fontSize={12} fill={IEC.ink} fontWeight={800}>3~</text>
-          <text x={0} y={12} textAnchor="middle" fontSize={8} fill={IEC.dim} fontWeight={700}>415 V</text>
-          {[-28, 0, 28].map((x) => <line key={x} x1={x} y1={-54} x2={x} y2={-28} stroke={IEC.ink} strokeWidth={IEC.sw} />)}
+          <text x={0} y={-1} textAnchor="middle" fontSize={12} fill={IEC.ink} fontWeight={800}>{is1Ph ? '1~' : '3~'}</text>
+          <text x={0} y={12} textAnchor="middle" fontSize={8} fill={IEC.dim} fontWeight={700}>{vTxt}</text>
+          {(is1Ph ? [-14] : [-28, 0, 28]).map((x) => <line key={x} x1={x} y1={-54} x2={x} y2={-28} stroke={IEC.ink} strokeWidth={IEC.sw} />)}
           <line x1={-14} y1={56} x2={-14} y2={28} stroke={IEC.neutral} strokeWidth={IEC.sw} />
           <line x1={28} y1={56} x2={28} y2={28} stroke={IEC.pe} strokeWidth={IEC.sw} />
           <IecDeviceTag x={-38} y={4} label={comp.label} />
@@ -852,7 +907,10 @@ function SchematicLineArt({ comp, solved, runtime, project }: { comp: WBComp; so
       );
     }
     default:
-      return <InstrumentArt comp={comp} solved={solved} wiring={false} />;
+      if (ALL_EXTRA_KITS.includes(comp.kit)) {
+        return <ElectronicSchematicSymbol comp={comp} solved={solved} runtime={runtime} />;
+      }
+      return <InstrumentArt comp={comp} solved={solved} wiring={false} project={project} probes={probes} meterMode={meterMode} />;
   }
 }
 
@@ -1085,7 +1143,23 @@ function MachineArt({
   );
 }
 
-function WiringArt({ comp, solved, runtime, timerLeft }: { comp: WBComp; solved: WBSolved; runtime: WBRuntime; timerLeft?: number }) {
+function WiringArt({
+  comp,
+  solved,
+  runtime,
+  timerLeft,
+  project,
+  probes,
+  meterMode,
+}: {
+  comp: WBComp;
+  solved: WBSolved;
+  runtime: WBRuntime;
+  timerLeft?: number;
+  project?: WBProject;
+  probes?: WBTerminal[];
+  meterMode?: MeterMode;
+}) {
   const { w, h } = WIRING_SIZE[comp.kit];
   const id = comp.id;
   const coilOn = !!solved.coils[id];
@@ -1095,31 +1169,36 @@ function WiringArt({ comp, solved, runtime, timerLeft }: { comp: WBComp; solved:
 
   switch (comp.kit) {
     case 'supply': {
-      const blocks = [
-        { t: 'L1', bg: '#9a5b2c', fg: '#f8fafc' },
-        { t: 'L2', bg: '#2d333b', fg: '#f8fafc' },
-        { t: 'L3', bg: '#7b8794', fg: '#0f172a' },
-        { t: 'N', bg: '#2563eb', fg: '#f8fafc' },
-        { t: 'PE', bg: '#2ea043', fg: '#fef08a' },
-      ];
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      const vTxt = is1Ph ? `${comp.props.dcV ?? (comp.variant === '120V-1P' ? 120 : 230)}V 1~+N+PE` : '415V 3~+N+PE';
+      const blocks = is1Ph
+        ? [
+            { t: 'L', bg: '#9a5b2c', fg: '#f8fafc', x: -24 },
+            { t: 'N', bg: '#2563eb', fg: '#f8fafc', x: 0 },
+            { t: 'PE', bg: '#2ea043', fg: '#fef08a', x: 24 },
+          ]
+        : [
+            { t: 'L1', bg: '#9a5b2c', fg: '#f8fafc', x: -40 },
+            { t: 'L2', bg: '#2d333b', fg: '#f8fafc', x: -20 },
+            { t: 'L3', bg: '#7b8794', fg: '#0f172a', x: 0 },
+            { t: 'N', bg: '#2563eb', fg: '#f8fafc', x: 20 },
+            { t: 'PE', bg: '#2ea043', fg: '#fef08a', x: 40 },
+          ];
       return (
         <g filter="url(#wbShadow)">
           <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={4} fill="#1f2730" stroke="#475569" strokeWidth={1.2} />
-          {blocks.map((b, i) => {
-            const x = -40 + i * 20;
-            return (
-              <g key={b.t}>
-                <rect x={x - 9} y={-h / 2 + 4} width={18} height={h - 8} rx={2} fill={b.bg} stroke="#0f172a" strokeWidth={0.9} />
-                <circle cx={x} cy={-h / 2 + 12} r={4.2} fill="#cbd5e1" stroke="#334155" strokeWidth={0.8} />
-                <line x1={x - 2.6} y1={-h / 2 + 12} x2={x + 2.6} y2={-h / 2 + 12} stroke="#334155" strokeWidth={1} />
-                <circle cx={x} cy={h / 2 - 12} r={4.2} fill="#cbd5e1" stroke="#334155" strokeWidth={0.8} />
-                <line x1={x - 2.6} y1={h / 2 - 12} x2={x + 2.6} y2={h / 2 - 12} stroke="#334155" strokeWidth={1} />
-                <text x={x} y={3} textAnchor="middle" fontSize={6.5} fill={b.fg} fontWeight={800} fontFamily="var(--mono)">{b.t}</text>
-              </g>
-            );
-          })}
+          {blocks.map((b) => (
+            <g key={b.t}>
+              <rect x={b.x - 9} y={-h / 2 + 4} width={18} height={h - 8} rx={2} fill={b.bg} stroke="#0f172a" strokeWidth={0.9} />
+              <circle cx={b.x} cy={-h / 2 + 12} r={4.2} fill="#cbd5e1" stroke="#334155" strokeWidth={0.8} />
+              <line x1={b.x - 2.6} y1={-h / 2 + 12} x2={b.x + 2.6} y2={-h / 2 + 12} stroke="#334155" strokeWidth={1} />
+              <circle cx={b.x} cy={h / 2 - 12} r={4.2} fill="#cbd5e1" stroke="#334155" strokeWidth={0.8} />
+              <line x1={b.x - 2.6} y1={h / 2 - 12} x2={b.x + 2.6} y2={h / 2 - 12} stroke="#334155" strokeWidth={1} />
+              <text x={b.x} y={3} textAnchor="middle" fontSize={6.5} fill={b.fg} fontWeight={800} fontFamily="var(--mono)">{b.t}</text>
+            </g>
+          ))}
           <rect x={-w / 2 + 14} y={-h / 2 - 18} width={w - 28} height={14} rx={2} fill="#0f141b" stroke="#334155" strokeWidth={0.8} />
-          <text x={0} y={-h / 2 - 8.5} textAnchor="middle" fontSize={6.6} fill="#93c5fd" fontWeight={700} fontFamily="var(--mono)">415V 3~+N+PE</text>
+          <text x={0} y={-h / 2 - 8.5} textAnchor="middle" fontSize={6.6} fill="#93c5fd" fontWeight={700} fontFamily="var(--mono)">{vTxt}</text>
         </g>
       );
     }
@@ -1534,14 +1613,17 @@ function WiringArt({ comp, solved, runtime, timerLeft }: { comp: WBComp; solved:
       );
     }
     default:
-      return <InstrumentArt comp={comp} solved={solved} wiring />;
+      if (ALL_EXTRA_KITS.includes(comp.kit)) {
+        return <ElectronicWiringArt comp={comp} solved={solved} runtime={runtime} />;
+      }
+      return <InstrumentArt comp={comp} solved={solved} wiring project={project} probes={probes} meterMode={meterMode} />;
   }
 }
 
 /* --------------------------------- canvas --------------------------------- */
 
 export function WorkbenchCanvas({
-  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, gridOn, zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
+  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, meterMode = 'V', gridOn, zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
   onCompPointerDown, onTermPointerDown, onWirePointerDown, onWireGripPointerDown, onWireEndPointerDown, onTermHover, onBgPointerDown, onBgPointerMove, onBgPointerUp, onWheel,
 }: Props) {
   const [hoverWire, setHoverWire] = useState<string | null>(null);
@@ -1551,7 +1633,12 @@ export function WorkbenchCanvas({
   const wLayout = isWiring ? computeWiringLayout(project) : null;
   const traceWireId = hoverWire ?? selectedWire;
   // Idle schematics stay high-contrast neutral ink; wires color in once energized.
-  const circuitActive = Object.values(solved.motors).some((m) => m.on) || Object.values(solved.coils).some(Boolean) || Object.values(solved.lamps).some(Boolean);
+  const circuitActive =
+    Object.values(solved.motors).some((m) => m.on) ||
+    Object.values(solved.coils).some(Boolean) ||
+    Object.values(solved.lamps).some(Boolean) ||
+    Object.values(solved.analog).some((a) => a.active) ||
+    Object.values(solved.digital).some((d) => d.active);
   const termPos = (compId: string, term: string) => termPosFor(project, compId, term, view);
   const sorted = selected ? [...project.components].sort((a, b) => (a.id === selected ? 1 : 0) - (b.id === selected ? 1 : 0)) : project.components;
 
@@ -1711,7 +1798,7 @@ export function WorkbenchCanvas({
         {sch && (() => {
           const powerComps = project.components.filter((c) => c.kit === 'mcb' || c.kit === 'contactor' || c.kit === 'overload' || c.kit === 'motor');
           const ctrlComps = project.components.filter((c) => c.kit === 'pushbutton' || c.kit === 'lamp' || c.kit === 'fuse');
-          if (!powerComps.length || !ctrlComps.length) return null;
+          if (!powerComps.some((c) => c.kit === 'motor') || !ctrlComps.length) return null;
           const pMinX = Math.min(...powerComps.map((c) => c.x));
           const pMaxX = Math.max(...powerComps.map((c) => c.x));
           const cMinX = Math.min(...ctrlComps.map((c) => c.x));
@@ -1962,8 +2049,8 @@ export function WorkbenchCanvas({
                 {/* Generous transparent hit-box so grabbing thin IEC symbols works reliably on mouse & touch */}
                 <rect x={-spec.w / 2 - 6} y={-spec.h / 2 - 6} width={spec.w + 12} height={spec.h + 12} rx={6} fill="transparent" />
                 {artMode === 'schematic'
-                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} />
-                  : <WiringArt comp={comp} solved={solved} runtime={runtime} timerLeft={timerLeft} />}
+                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} probes={probes} meterMode={meterMode} />
+                  : <WiringArt comp={comp} solved={solved} runtime={runtime} timerLeft={timerLeft} project={project} probes={probes} meterMode={meterMode} />}
               </g>
             </g>
           );

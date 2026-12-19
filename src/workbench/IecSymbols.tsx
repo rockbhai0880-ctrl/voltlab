@@ -2,6 +2,8 @@
    Used both on the drafting sheet and as crisp SVG previews in the component library. */
 import type { CSSProperties } from 'react';
 import type { Kit } from './model';
+import { ALL_EXTRA_KITS } from './electronicsData';
+import { ExtraLibraryIcon } from './ElectronicSymbols';
 
 export const IEC = {
   ink: '#e6edf3',
@@ -549,6 +551,9 @@ export function IecEarth({ x = 0, y = 0, color = IEC.pe }: { x?: number; y?: num
 
 /** Clean miniature IEC schematic icon for the Component Library tray (no CSS boxes!). */
 export function LibrarySymbolIcon({ kit, variant }: { kit: Kit; variant: string }) {
+  if (ALL_EXTRA_KITS.includes(kit)) {
+    return <ExtraLibraryIcon kit={kit} variant={variant} className="wb-lib-svg" />;
+  }
   const s = IEC.ink;
   return (
     <svg viewBox="0 0 64 52" className="wb-lib-svg" aria-hidden="true">

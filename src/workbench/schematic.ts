@@ -26,7 +26,7 @@ export interface SchRemotePart {
 }
 
 /** local schematic offsets as [x, y, ox, oy] (rotation 0) — matched 1:1 with IecSymbols.tsx */
-const OFF: Record<Kit, Record<string, [number, number, number, number]>> = {
+const OFF: Partial<Record<Kit, Record<string, [number, number, number, number]>>> = {
   supply: {
     L1: [-28, -54, 0, -1],
     L2: [0, -54, 0, -1],
@@ -128,7 +128,10 @@ export function schTerms(project: WBProject, comp: WBComp): SchTerm[] {
         continue;
       }
     }
-    const local = OFF[comp.kit]?.[d.term];
+    const is1PhSup = comp.kit === 'supply' && (comp.variant === '230V-1P' || comp.variant === '120V-1P');
+    const local: [number, number, number, number] | undefined = is1PhSup
+      ? (d.term === 'L1' ? [-14, -54, 0, -1] : d.term === 'N' ? [-14, 56, 0, 1] : d.term === 'PE' ? [28, 56, 0, 1] : undefined)
+      : OFF[comp.kit]?.[d.term];
     let lx = d.x;
     let ly = d.y;
     let lox = d.ox;

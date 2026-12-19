@@ -1,6 +1,50 @@
 /* Circuit Studio data model and circuit solver. */
 
-export type Kit = 'supply' | 'mcb' | 'contactor' | 'overload' | 'pushbutton' | 'lamp' | 'motor' | 'fuse' | 'multimeter' | 'oscilloscope' | 'clampmeter' | 'logicanalyzer';
+import { EXTRA_BOX_SPEC, EXTRA_LABEL_PREFIX, EXTRA_LIBRARY_GROUPS, extraTerminalDefs } from './electronicsData';
+import { sensorResistanceOhm, solveAnalogNetwork, type AnalogReading } from './analogSolver';
+import { solveDigitalNetwork, type DigitalReading } from './digitalSolver';
+
+export type { AnalogReading, DigitalReading };
+
+export type Kit =
+  | 'supply'
+  | 'mcb'
+  | 'contactor'
+  | 'overload'
+  | 'pushbutton'
+  | 'lamp'
+  | 'motor'
+  | 'fuse'
+  | 'multimeter'
+  | 'oscilloscope'
+  | 'clampmeter'
+  | 'logicanalyzer'
+  | 'dc_supply'
+  | 'resistor'
+  | 'capacitor'
+  | 'inductor'
+  | 'transformer'
+  | 'diode'
+  | 'transistor'
+  | 'bridge_rect'
+  | 'opamp'
+  | 'filter_block'
+  | 'cond_block'
+  | 'regulator'
+  | 'sensor'
+  | 'daq_block'
+  | 'dc_machine'
+  | 'dc_part'
+  | 'gnd'
+  | 'sig_source'
+  | 'el_comp'
+  | 'el_switch'
+  | 'logic_gate'
+  | 'digital_io'
+  | 'flipflop'
+  | 'digital_msi'
+  | 'digital_display';
+
 export type AuxType = 'none' | '1NO' | '1NO1NC' | '2NO2NC';
 export type PhaseLabel = 'L1' | 'L2' | 'L3';
 export type TemplateKey = 'dol' | 'jog' | 'dol-lamp';
@@ -8,6 +52,79 @@ export type ViewKey = 'schematic' | 'wiring' | 'ar';
 export type MachineKey = 'tank' | 'conveyor' | 'crane' | 'lift' | 'traffic';
 export type ModeKey = 'run' | 'edit' | 'view';
 export type WireColorKey = 'brown' | 'black' | 'grey' | 'blue' | 'pe' | 'red' | 'orange' | 'violet' | 'yellow';
+
+export interface WBCompProps {
+  ratedA?: number;
+  aux?: AuxType;
+  coilV?: number;
+  overloadMin?: number;
+  overloadMax?: number;
+  overloadSet?: number;
+  fla?: number;
+  kw?: number;
+  delayS?: number;
+  role?: 'timer' | 'limit';
+  // Power & signal sources
+  dcV?: number;
+  negV?: number;
+  vpp?: number;
+  freqHz?: number;
+  phaseDeg?: number;
+  // Passives & semiconductors
+  resistance?: number;
+  powerW?: number;
+  capUf?: number;
+  indMh?: number;
+  ratio?: number;
+  zenerV?: number;
+  betaGain?: number;
+  vth?: number;
+  // Op-amps, filters, regulators, conditioning
+  gain?: number;
+  fcHz?: number;
+  qFactor?: number;
+  idealRails?: boolean;
+  regV?: number;
+  holdMode?: boolean;
+  holdV?: number;
+  muxCh?: number;
+  // Sensors & accessories
+  r0?: number;
+  beta?: number;
+  tempC?: number;
+  lightLux?: number;
+  positionPct?: number;
+  dispMm?: number;
+  accelG?: number;
+  phVal?: number;
+  hvV?: number;
+  valveOpen?: boolean;
+  threadSpec?: string;
+  pressureBar?: number;
+  // Measurement & DAQ
+  bits?: number;
+  sampleKsps?: number;
+  vref?: number;
+  dacCode?: number;
+  // DC Machines & Parts
+  ratedRpm?: number;
+  raOhm?: number;
+  rfOhm?: number;
+  fluxWb?: number;
+  // Waveforms, LEDs, Switches, Digital I/O & Programmable Logic
+  dutyPct?: number;
+  modDepth?: number;
+  currentMa?: number;
+  ledColor?: string;
+  hexLut?: string;
+  delayMs?: number;
+  pulseSec?: number;
+  voltageRating?: number;
+  switchClosed?: boolean;
+  dpdtPos?: number;
+  segDigit?: number;
+  waveform?: string;
+}
 
 export interface WBComp {
   id: string;
@@ -17,18 +134,7 @@ export interface WBComp {
   x: number;
   y: number;
   rotation: number;
-  props: {
-    ratedA?: number;
-    aux?: AuxType;
-    coilV?: number;
-    overloadMin?: number;
-    overloadMax?: number;
-    overloadSet?: number;
-    fla?: number;
-    kw?: number;
-    delayS?: number;
-    role?: 'timer' | 'limit';
-  };
+  props: WBCompProps;
   /** Optional orange sub-label drawn beside the schematic symbol (Pump, Forward, Motor…). */
   tag?: string;
 }
@@ -112,6 +218,7 @@ export interface WBRuntime {
   overvoltage: boolean;
   phaseLoss: boolean;
   timerPhase?: TimerPhase;
+  digitalMem?: Record<string, { prevClk: boolean; val: number }>;
 }
 
 export interface WBSolved {
@@ -126,6 +233,13 @@ export interface WBSolved {
   supplyV: number;
   lineV: number;
   phaseV: number;
+  nodeV: Record<string, number>;
+  nodeAcV: Record<string, number>;
+  nodeFreq: Record<string, number>;
+  nodeWave: Record<string, string>;
+  analog: Record<string, AnalogReading>;
+  nodeLogic: Record<string, boolean | null>;
+  digital: Record<string, DigitalReading>;
 }
 
 export interface WBTerm extends WBTerminal {
@@ -202,8 +316,11 @@ export function terminalDefs(comp: WBComp): WireDef[] {
   const base: WireDef[] = [];
   switch (comp.kit) {
     case 'supply': {
-      const rows: [string, number][] = [['L1', -64], ['L2', -32], ['L3', 0], ['N', 36], ['PE', 68]];
-      rows.forEach(([id, y]) => base.push({ comp: comp.id, term: id, label: id, x: 66, y, ox: 1, oy: 0 }));
+      const is1Ph = comp.variant === '230V-1P' || comp.variant === '120V-1P';
+      const rows: [string, string, number][] = is1Ph
+        ? [['L1', 'L', -48], ['N', 'N', 12], ['PE', 'PE', 56]]
+        : [['L1', 'L1', -64], ['L2', 'L2', -32], ['L3', 'L3', 0], ['N', 'N', 36], ['PE', 'PE', 68]];
+      rows.forEach(([id, lbl, y]) => base.push({ comp: comp.id, term: id, label: lbl, x: 66, y, ox: 1, oy: 0 }));
       break;
     }
     case 'mcb': {
@@ -273,7 +390,7 @@ export function terminalDefs(comp: WBComp): WireDef[] {
       break;
     }
     default:
-      break;
+      return extraTerminalDefs(comp);
   }
   return base;
 }
@@ -296,7 +413,8 @@ export const BOX_SPEC: Record<Kit, BoxSpec> = {
   oscilloscope: { w: 176, h: 124 },
   clampmeter: { w: 116, h: 140 },
   logicanalyzer: { w: 156, h: 112 },
-};
+  ...EXTRA_BOX_SPEC,
+} as Record<Kit, BoxSpec>;
 
 export function terminalPos(comp: WBComp, termId: string): WireDef | null {
   const def = terminalDefs(comp).find((t) => t.term === termId);
@@ -345,6 +463,7 @@ export interface LibraryItem {
 export interface LibraryGroup {
   key: string;
   title: string;
+  shortTitle?: string;
   items: LibraryItem[];
 }
 
@@ -354,6 +473,7 @@ export const LIBRARY: LibraryGroup[] = [
     title: 'Power & protection',
     items: [
       { key: 'sup', kit: 'supply', title: '415 V supply', sub: '3P + N + PE', variant: '415V', props: { ratedA: 100 } },
+      { key: 'sup1p', kit: 'supply', title: '230 V supply (1~)', sub: 'Single-phase · L + N + PE', variant: '230V-1P', props: { dcV: 230, freqHz: 50, ratedA: 63 } },
       { key: 'mcb10', kit: 'mcb', title: 'MCB C10', sub: '3P · 10 A', variant: 'C10', props: { ratedA: 10 } },
       { key: 'mcb16', kit: 'mcb', title: 'MCB C16', sub: '3P · 16 A', variant: 'C16', props: { ratedA: 16 } },
       { key: 'mcb20', kit: 'mcb', title: 'MCB C20', sub: '3P · 20 A', variant: 'C20', props: { ratedA: 20 } },
@@ -411,6 +531,7 @@ export const LIBRARY: LibraryGroup[] = [
       { key: 'logic', kit: 'logicanalyzer', title: 'Logic analyzer', sub: '6 channel timing', variant: 'logic', props: {} },
     ],
   },
+  ...EXTRA_LIBRARY_GROUPS,
 ];
 
 export function itemFor(key: string): LibraryItem {
@@ -421,20 +542,7 @@ export function itemFor(key: string): LibraryItem {
   return LIBRARY[0].items[0];
 }
 
-const LABEL_PREFIX: Record<Kit, string> = {
-  supply: 'SUP',
-  mcb: 'Q',
-  contactor: 'KM',
-  overload: 'F',
-  pushbutton: 'SB',
-  lamp: 'HL',
-  motor: 'M',
-  fuse: 'FU',
-  multimeter: 'DMM',
-  oscilloscope: 'OSC',
-  clampmeter: 'CM',
-  logicanalyzer: 'LA',
-};
+const LABEL_PREFIX: Record<Kit, string> = EXTRA_LABEL_PREFIX;
 
 export function nextLabel(components: WBComp[], kit: Kit): string {
   let max = 0;
@@ -1125,6 +1233,29 @@ function buildDSU(project: WBProject, runtime: WBRuntime, coilOn: Record<string,
         }
         break;
       }
+      case 'el_switch': {
+        if (c.variant === 'el-switch') {
+          if (c.props.switchClosed || runtime.pressed[c.id]) u('1', '2');
+        } else if (c.variant === 'el-pushbutton') {
+          if (runtime.pressed[c.id]) u('1', '2');
+        } else if (c.variant === 'el-fuse') {
+          if (!runtime.fusesBlown[c.id]) u('1', '2');
+        } else if (c.variant === 'dpdt-switch') {
+          const pos = (c.props.dpdtPos ?? 0) === 1 || !!runtime.pressed[c.id];
+          u('COM1', pos ? 'NO1' : 'NC1');
+          u('COM2', pos ? 'NO2' : 'NC2');
+        } else if (c.variant === 'el-relay') {
+          if (coilOn[c.id]) u('COM', 'NO');
+          else u('COM', 'NC');
+        }
+        break;
+      }
+      case 'el_comp': {
+        if (c.variant === 'wattmeter') {
+          u('I+', 'I-');
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1132,13 +1263,15 @@ function buildDSU(project: WBProject, runtime: WBRuntime, coilOn: Record<string,
   return dsu;
 }
 
-export function solve(project: WBProject, runtime: WBRuntime, settings: WBSettings, coilHint?: Record<string, boolean>): WBSolved {
+export function solve(project: WBProject, runtime: WBRuntime, settings: WBSettings, coilHint?: Record<string, boolean>, clockSec = 0): WBSolved {
   const k = termKey;
   const supply = project.components.find((c) => c.kit === 'supply');
+  const is1Ph = supply?.variant === '230V-1P' || supply?.variant === '120V-1P';
   const contactors = project.components.filter((c) => c.kit === 'contactor');
-  const effSupply = settings.supplyV * (runtime.overvoltage ? 1.15 : 1);
+  const baseSupplyV = is1Ph ? (supply?.props.dcV ?? (supply?.variant === '120V-1P' ? 120 : 230)) : settings.supplyV;
+  const effSupply = baseSupplyV * (runtime.overvoltage ? 1.15 : 1);
   const lineV = effSupply;
-  const phaseV = effSupply / Math.sqrt(3);
+  const phaseV = is1Ph ? effSupply : effSupply / Math.sqrt(3);
 
   const coilOn: Record<string, boolean> = {};
   // A sealing (self-holding) relay has two stable states. Start from the previous coil state
@@ -1149,6 +1282,14 @@ export function solve(project: WBProject, runtime: WBRuntime, settings: WBSettin
   const getPhaseRoots = (d: DSU) => {
     if (!supply) return { L1: null as string | null, L2: null as string | null, L3: null as string | null, N: null as string | null };
     const r = (name: string) => d.find(k(supply.id, name));
+    if (is1Ph) {
+      return {
+        L1: r('L1') as string | null,
+        L2: null as string | null,
+        L3: null as string | null,
+        N: r('N') as string | null,
+      };
+    }
     return {
       L1: r('L1') as string | null,
       L2: r('L2') as string | null,
@@ -1287,13 +1428,45 @@ export function solve(project: WBProject, runtime: WBRuntime, settings: WBSettin
     }
   }
 
+  const analogSolved = solveAnalogNetwork(project, runtime, settings, roots, rootPhase, N, (key) => dsu.find(key), clockSec);
+
   const lamps: Record<string, boolean> = {};
   for (const c of project.components) {
     if (c.kit !== 'lamp') continue;
     const r1 = roots[k(c.id, 'X1')];
     const r2 = roots[k(c.id, 'X2')];
-    lamps[c.id] = (!!rootPhase[r1] && r2 === N) || (!!rootPhase[r2] && r1 === N);
+    if (!r1 || !r2 || r1 === r2) {
+      lamps[c.id] = false;
+      continue;
+    }
+    const mainsLit = (!!rootPhase[r1] && r2 === N) || (!!rootPhase[r2] && r1 === N);
+    if (mainsLit) {
+      lamps[c.id] = true;
+      continue;
+    }
+    // Also support lamps driven by closed DC/AC analog branches ONLY when both X1 and X2 have closed return paths
+    const v1 = analogSolved.nodeV[r1];
+    const v2 = analogSolved.nodeV[r2];
+    const dcDv = v1 !== undefined && v2 !== undefined ? Math.abs(v1 - v2) : 0;
+    const ac1 = analogSolved.nodeAcV[r1];
+    const ac2 = analogSolved.nodeAcV[r2];
+    const ref1 = r1 === N || v1 !== undefined || ac1 !== undefined || !!rootPhase[r1];
+    const ref2 = r2 === N || v2 !== undefined || ac2 !== undefined || !!rootPhase[r2];
+    const acDv = ref1 && ref2 ? Math.abs((ac1 ?? 0) - (ac2 ?? 0)) : 0;
+    const threshold = Math.max(6, (c.props.coilV ?? 230) * 0.25);
+    lamps[c.id] = dcDv >= threshold || acDv >= threshold;
   }
+
+  const digitalSolved = solveDigitalNetwork(
+    project,
+    runtime,
+    roots,
+    analogSolved.nodeV,
+    analogSolved.nodeAcV,
+    analogSolved.nodeFreq,
+    analogSolved.analog,
+    clockSec,
+  );
 
   return {
     roots,
@@ -1307,6 +1480,8 @@ export function solve(project: WBProject, runtime: WBRuntime, settings: WBSettin
     supplyV: effSupply,
     lineV,
     phaseV,
+    ...analogSolved,
+    ...digitalSolved,
   };
 }
 
@@ -1315,6 +1490,11 @@ export function netState(solved: WBSolved, comp: string, term: string): 'live' |
   if (!root) return 'off';
   if (solved.rootPhase[root]) return 'live';
   if (root === solved.neutralRoot) return 'neutral';
+  if (solved.nodeLogic[root] === true) return 'live';
+  if (solved.nodeLogic[root] === false) return 'neutral';
+  if (solved.nodeV[root] !== undefined && Math.abs(solved.nodeV[root]) > 0.05) return 'live';
+  if (solved.nodeAcV[root] !== undefined && solved.nodeAcV[root] > 0.05) return 'live';
+  if (solved.nodeV[root] === 0) return 'neutral';
   return 'off';
 }
 
@@ -1332,27 +1512,124 @@ export function voltageBetween(solved: WBSolved, compA: string, termA: string, c
   const ra = solved.roots[termKey(compA, termA)];
   const rb = solved.roots[termKey(compB, termB)];
   if (!ra || !rb || ra === rb) return 0;
+  const va = solved.nodeV[ra];
+  const vb = solved.nodeV[rb];
+  const acA = solved.nodeAcV[ra];
+  const acB = solved.nodeAcV[rb];
   const pa: string | null = solved.rootPhase[ra] ?? (ra === solved.neutralRoot ? 'N' : null);
   const pb: string | null = solved.rootPhase[rb] ?? (rb === solved.neutralRoot ? 'N' : null);
-  if (!pa || !pb) return 0;
-  if (pa === pb) return 0;
-  if (pa === 'N' || pb === 'N') return Math.round((solved.lineV / Math.sqrt(3)) * 10) / 10;
-  return Math.round(solved.lineV * 10) / 10;
+  if (pa && pb) {
+    if (pa === pb) return 0;
+    if (pa === 'N' || pb === 'N') return Math.round(solved.phaseV * 10) / 10;
+    return Math.round(solved.lineV * 10) / 10;
+  }
+  if (va !== undefined && vb !== undefined) return Math.round(Math.abs(va - vb) * 100) / 100;
+  if (acA !== undefined && acA > 0 && (vb === 0 || pb === 'N' || rb === solved.neutralRoot)) return Math.round(acA * 100) / 100;
+  if (acB !== undefined && acB > 0 && (va === 0 || pa === 'N' || ra === solved.neutralRoot)) return Math.round(acB * 100) / 100;
+  return 0;
+}
+
+function passiveEdgesForComp(c: WBComp): [string, string, number][] {
+  const out: [string, string, number][] = [];
+  switch (c.kit) {
+    case 'contactor':
+      out.push(['A1', 'A2', 178]);
+      break;
+    case 'lamp':
+      out.push(['X1', 'X2', 1210]);
+      break;
+    case 'motor':
+      out.push(['U', 'V', 14.5], ['V', 'W', 14.5], ['U', 'W', 14.5]);
+      break;
+    case 'inductor':
+      out.push(['1', '2', 1.2]);
+      break;
+    case 'resistor': {
+      const rTot = Math.max(1, c.props.resistance ?? 1000);
+      if (c.variant === 'potentiometer' || c.variant === 'trimmer' || c.variant === 'divider') {
+        const pct = Math.min(99, Math.max(1, c.props.positionPct ?? 50)) / 100;
+        out.push(['1', 'W', Math.round(rTot * (1 - pct))], ['W', '2', Math.round(rTot * pct)], ['1', '2', rTot]);
+      } else {
+        out.push(['1', '2', rTot]);
+      }
+      break;
+    }
+    case 'sensor':
+      if (c.variant === 'thermistor-ntc' || c.variant === 'thermistor-ptc' || c.variant === 'ldr') {
+        out.push(['1', '2', sensorResistanceOhm(c)]);
+      } else if (c.variant === 'potentiometer') {
+        const rTot = Math.max(10, c.props.resistance ?? 10000);
+        const pct = Math.min(99, Math.max(1, c.props.positionPct ?? 50)) / 100;
+        out.push(['VCC', 'SIG', Math.round(rTot * (1 - pct))], ['SIG', 'GND', Math.round(rTot * pct)], ['VCC', 'GND', rTot]);
+      } else if (c.variant === 'shutoff-valve' && c.props.valveOpen !== false) {
+        out.push(['P1', 'P2', 0.1]);
+      }
+      break;
+    case 'dc_machine':
+      out.push(['A1', 'A2', c.props.raOhm ?? 1.2], ['F1', 'F2', c.props.rfOhm ?? 180]);
+      break;
+    case 'dc_part':
+      if (c.variant === 'field-winding' || c.variant === 'field-pole') out.push(['F1', 'F2', c.props.rfOhm ?? 180]);
+      else if (c.variant === 'auxiliary-pole') out.push(['B1', 'B2', c.props.resistance ?? 0.35]);
+      else if (c.variant === 'armature-winding' || c.variant === 'armature-core' || c.variant === 'commutator' || c.variant === 'brushes') {
+        out.push(['A1', 'A2', c.props.raOhm ?? 1.2]);
+      }
+      break;
+    case 'el_switch':
+      if (c.variant === 'bulb') out.push(['X1', 'X2', c.props.resistance ?? 48]);
+      else if (c.variant === 'buzzer') out.push(['+', '-', 32]);
+      else if (c.variant === 'el-relay') out.push(['A1', 'A2', 185]);
+      break;
+    case 'transformer':
+      out.push(['P1', 'P2', 24]);
+      if (c.variant === 'center-tap') out.push(['S1', 'CT', 2.4], ['CT', 'S2', 2.4], ['S1', 'S2', 4.8]);
+      else out.push(['S1', 'S2', 3.6]);
+      break;
+    default:
+      break;
+  }
+  return out;
 }
 
 export function resistanceBetween(project: WBProject, solved: WBSolved, a: WBTerminal, b: WBTerminal): number {
   const ra = solved.roots[termKey(a.comp, a.term)];
   const rb = solved.roots[termKey(b.comp, b.term)];
-  if (ra && rb && ra === rb) return 0;
-  const ca = project.components.find((c) => c.id === a.comp);
-  const cb = project.components.find((c) => c.id === b.comp);
-  if (ca && cb && ca.id === cb.id) {
-    const pair = new Set([a.term, b.term]);
-    if (ca.kit === 'contactor' && pair.has('A1') && pair.has('A2')) return 178;
-    if (ca.kit === 'lamp' && pair.has('X1') && pair.has('X2')) return 1210;
-    if (ca.kit === 'motor') {
-      const windings = new Set(['U', 'V', 'W']);
-      if (windings.has(a.term) && windings.has(b.term)) return 14.5;
+  if (!ra || !rb) return Infinity;
+  if (ra === rb) return 0;
+
+  // Shortest resistance path over DSU roots (wire/closed-switch classes) + passive 2-terminal branches
+  const adj = new Map<string, { to: string; r: number }[]>();
+  const addEdge = (u: string, v: string, r: number) => {
+    if (!u || !v || u === v || !Number.isFinite(r)) return;
+    if (!adj.has(u)) adj.set(u, []);
+    if (!adj.has(v)) adj.set(v, []);
+    adj.get(u)!.push({ to: v, r });
+    adj.get(v)!.push({ to: u, r });
+  };
+  for (const c of project.components) {
+    for (const [t1, t2, r] of passiveEdgesForComp(c)) {
+      const r1 = solved.roots[termKey(c.id, t1)];
+      const r2 = solved.roots[termKey(c.id, t2)];
+      if (r1 && r2) addEdge(r1, r2, r);
+    }
+  }
+
+  const dist = new Map<string, number>([[ra, 0]]);
+  const visited = new Set<string>();
+  const queue: string[] = [ra];
+  while (queue.length > 0) {
+    queue.sort((u, v) => (dist.get(u) ?? Infinity) - (dist.get(v) ?? Infinity));
+    const u = queue.shift()!;
+    if (u === rb) return dist.get(u) ?? Infinity;
+    if (visited.has(u)) continue;
+    visited.add(u);
+    const dU = dist.get(u) ?? Infinity;
+    for (const e of adj.get(u) ?? []) {
+      const alt = dU + e.r;
+      if (alt < (dist.get(e.to) ?? Infinity)) {
+        dist.set(e.to, alt);
+        queue.push(e.to);
+      }
     }
   }
   return Infinity;
