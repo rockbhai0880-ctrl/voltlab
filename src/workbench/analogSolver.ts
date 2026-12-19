@@ -270,7 +270,7 @@ export function solveAnalogNetwork(
   }
 
   // Iterative multi-pass solver (DC nodal conductances + AC coupling + active blocks)
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < 40; pass++) {
     // 1. Sensor accessories (shut-off valve, nuts, nipples, plugs, covers)
     for (const c of project.components) {
       if (c.kit !== 'sensor') continue;
@@ -345,7 +345,12 @@ export function solveAnalogNetwork(
         const rNeg = rootOf(c.id, '-');
         const vNeg = rNeg && nodeV[rNeg] !== undefined ? nodeV[rNeg] : 0;
         if (rNeg && nodeV[rNeg] === undefined) setV(c.id, '-', 0);
-        if (vacRms > 1.1) setV(c.id, '+', vNeg + vDc);
+        if (vacRms > 1.1) {
+          setV(c.id, '+', vNeg + vDc);
+          // When the bridge negative is tied to a fixed reference, its + output is a stiff rail.
+          const rPos = rootOf(c.id, '+');
+          if (rPos && rNeg && fixedNodes.has(rNeg)) fixedNodes.add(rPos);
+        }
         analog[c.id] = {
           active: vacRms > 1.1,
           vIn: vacRms,
@@ -384,6 +389,10 @@ export function solveAnalogNetwork(
             }
           }
           setV(c.id, 'OUT', vout);
+          // A regulator output is a stiff voltage source: keep the load conductance solver
+          // from dragging it toward ground, so meters and loads read the regulated rail.
+          const rOut = rootOf(c.id, 'OUT');
+          if (rOut) fixedNodes.add(rOut);
         }
         analog[c.id] = {
           active: Math.abs(vout) > 0.1,
@@ -635,7 +644,11 @@ export function solveAnalogNetwork(
             } else if (vk - va >= vz) {
               clamped = true;
               dvEff = vk - va;
-              if (!fixedNodes.has(rK)) setV(c.id, 'K', va + vz);
+              if (!fixedNodes.has(rK)) {
+                setV(c.id, 'K', va + vz);
+                // A clamping zener holds its cathode node like a stiff voltage reference.
+                fixedNodes.add(rK);
+              }
             }
           } else if (c.variant === 'tvs') {
             if (Math.abs(dv) > vz) {

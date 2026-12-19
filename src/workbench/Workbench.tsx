@@ -34,6 +34,8 @@ import {
   SlidersHorizontal,
   Smartphone,
   Square,
+  Sun,
+  Thermometer,
   Trash2,
   Undo2,
   Upload,
@@ -341,6 +343,7 @@ export function Workbench({
   const [navMenu, setNavMenu] = useState<NavMenu>(null);
   const [toolModal, setToolModal] = useState<ToolModal>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [envOpen, setEnvOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedWire, setSelectedWire] = useState<string | null>(null);
   const [wireColor, setWireColor] = useState<WireColorKey>('red');
@@ -1286,6 +1289,48 @@ export function Workbench({
     }));
   };
 
+  /* Environment controls: one place to set light, temperature, vibration, displacement and position
+     for every matching sensor in the current circuit. Values live in the sensor props, so the solver
+     and the component detail panel stay in sync. */
+  const envSensors = useMemo(() => {
+    const has = (variants: string[]) => project.components.some((c) => variants.includes(c.variant));
+    const prop = <T,>(variants: string[], key: keyof WBComp['props'], fallback: T): T => {
+      const c = project.components.find((x) => variants.includes(x.variant));
+      const v = c?.props[key];
+      return (v === undefined ? fallback : v) as T;
+    };
+    const lightTypes = ['ldr', 'pmt'];
+    const tempTypes = ['thermistor-ntc', 'thermistor-ptc', 'ph-electrode'];
+    const accelTypes = ['accelerometer'];
+    const lvdtTypes = ['lvdt'];
+    const potTypes = ['potentiometer'];
+    return {
+      hasLight: has(lightTypes), hasTemp: has(tempTypes), hasAccel: has(accelTypes), hasLvdt: has(lvdtTypes), hasPot: has(potTypes),
+      light: Number(prop(lightTypes, 'lightLux', 500)),
+      temp: Number(prop(tempTypes, 'tempC', 25)),
+      accel: Number(prop(accelTypes, 'accelG', 1)),
+      dispMm: Number(prop(lvdtTypes, 'dispMm', 2.5)),
+      positionPct: Number(prop(potTypes, 'positionPct', 50)),
+    };
+  }, [project]);
+
+  const applyEnvironment = (patch: { lightLux?: number; tempC?: number; accelG?: number; dispMm?: number; positionPct?: number }) => {
+    live((p) => ({
+      ...p,
+      template: 'custom',
+      components: p.components.map((c) => {
+        const props = { ...c.props };
+        let changed = false;
+        if (patch.lightLux !== undefined && (c.variant === 'ldr' || c.variant === 'pmt')) { props.lightLux = patch.lightLux; changed = true; }
+        if (patch.tempC !== undefined && (c.variant === 'thermistor-ntc' || c.variant === 'thermistor-ptc' || c.variant === 'ph-electrode')) { props.tempC = patch.tempC; changed = true; }
+        if (patch.accelG !== undefined && c.variant === 'accelerometer') { props.accelG = patch.accelG; changed = true; }
+        if (patch.dispMm !== undefined && c.variant === 'lvdt') { props.dispMm = patch.dispMm; changed = true; }
+        if (patch.positionPct !== undefined && c.variant === 'potentiometer') { props.positionPct = patch.positionPct; changed = true; }
+        return changed ? { ...c, props } : c;
+      }),
+    }));
+  };
+
   const renameComp = (compId: string, label: string) => {
     live((p) => ({ ...p, components: p.components.map((c) => (c.id === compId ? { ...c, label } : c)) }));
   };
@@ -2141,6 +2186,15 @@ export function Workbench({
         >
           <Gauge size={14} /><span>Meter</span>
         </button>
+        <button
+          type="button"
+          className={`wb-act-btn wb-act-env ${envOpen ? 'on' : ''}`}
+          onClick={() => { setEnvOpen((v) => !v); setNavMenu(null); setToolModal(null); }}
+          title="Customise sensor environment: light, temperature, vibration, displacement and position"
+          aria-expanded={envOpen}
+        >
+          <Sun size={14} /><span>Environment</span>
+        </button>
         {(activeComp || activeWire) && (
           <button type="button" className="wb-act-btn wb-edit-btn" onClick={() => setEditOpen(true)} title="Edit electrical properties">
             <Wrench size={14} /><span>Edit</span>
@@ -2162,6 +2216,59 @@ export function Workbench({
             {probePick && <button type="button" onClick={() => setProbePick(false)}>Cancel</button>}
             {wireStart && <button type="button" onClick={() => setWireStart(null)}>Cancel</button>}
           </div>
+        )}
+
+        {envOpen && (
+          <aside className="wb-env-panel" aria-label="Sensor environment controls">
+            <div className="wb-env-head">
+              <span><Sun size={14} /> ENVIRONMENT</span>
+              <button type="button" onClick={() => setEnvOpen(false)} aria-label="Close environment panel"><X size={14} /></button>
+            </div>
+            <p className="wb-env-note">Sets the physical world around every matching sensor in this circuit. Watch the sensor value and the circuit output change live.</p>
+            {!envSensors.hasLight && !envSensors.hasTemp && !envSensors.hasAccel && !envSensors.hasLvdt && !envSensors.hasPot && (
+              <p className="wb-env-empty">This circuit has no environment sensor yet. Add an LDR, thermistor, accelerometer, LVDT or potentiometer sensor from the library, then come back here.</p>
+            )}
+            {envSensors.hasLight && (
+              <div className="wb-env-row">
+                <div className="wb-env-label"><span><Sun size={13} /> Light intensity</span><b>{envSensors.light} lux</b></div>
+                <input type="range" min={0} max={2000} step={5} value={envSensors.light} onChange={(e) => applyEnvironment({ lightLux: Number(e.target.value) })} aria-label="Light intensity in lux" />
+                <div className="wb-env-chips">
+                  {[['Dark', 5], ['Indoor', 300], ['Daylight', 800], ['Sun', 2000]].map(([label, v]) => (
+                    <button key={label} type="button" className={Math.abs(envSensors.light - Number(v)) < 10 ? 'on' : ''} onClick={() => applyEnvironment({ lightLux: Number(v) })}>{label} · {v} lx</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {envSensors.hasTemp && (
+              <div className="wb-env-row">
+                <div className="wb-env-label"><span><Thermometer size={13} /> Temperature</span><b>{envSensors.temp} °C</b></div>
+                <input type="range" min={-20} max={120} step={1} value={envSensors.temp} onChange={(e) => applyEnvironment({ tempC: Number(e.target.value) })} aria-label="Temperature in degrees Celsius" />
+                <div className="wb-env-chips">
+                  {[['Cold', 5], ['Room', 25], ['Warm', 60], ['Hot', 100]].map(([label, v]) => (
+                    <button key={label} type="button" className={Math.abs(envSensors.temp - Number(v)) < 1 ? 'on' : ''} onClick={() => applyEnvironment({ tempC: Number(v) })}>{label} · {v} °C</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {envSensors.hasAccel && (
+              <div className="wb-env-row">
+                <div className="wb-env-label"><span>Vibration / acceleration</span><b>{envSensors.accel.toFixed(1)} g</b></div>
+                <input type="range" min={0} max={5} step={0.1} value={envSensors.accel} onChange={(e) => applyEnvironment({ accelG: Number(e.target.value) })} aria-label="Acceleration in g" />
+              </div>
+            )}
+            {envSensors.hasLvdt && (
+              <div className="wb-env-row">
+                <div className="wb-env-label"><span>Displacement (LVDT)</span><b>{envSensors.dispMm.toFixed(1)} mm</b></div>
+                <input type="range" min={-10} max={10} step={0.1} value={envSensors.dispMm} onChange={(e) => applyEnvironment({ dispMm: Number(e.target.value) })} aria-label="Displacement in millimetres" />
+              </div>
+            )}
+            {envSensors.hasPot && (
+              <div className="wb-env-row">
+                <div className="wb-env-label"><span>Position (potentiometer)</span><b>{envSensors.positionPct} %</b></div>
+                <input type="range" min={0} max={100} step={1} value={envSensors.positionPct} onChange={(e) => applyEnvironment({ positionPct: Number(e.target.value) })} aria-label="Position in percent" />
+              </div>
+            )}
+          </aside>
         )}
 
         {view === 'ar' && (

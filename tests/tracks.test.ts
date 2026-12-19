@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FN_TAGS, LEVELS, TRACK_CIRCUITS, TRACK_SECTIONS, circuitsInSection, circuitsWithTag } from '../src/data/tracks';
+import { PROFILE_FOR_CIRCUIT, PROFILE_FAMILIES, PROFILES, profilesForCircuit } from '../src/data/profiles';
 import { DEFAULT_SETTINGS, defaultRuntime, exampleProject, solve, terminalDefs } from '../src/workbench/model';
 
 test('Learning tracks: every section has beginner, intermediate and advanced topics', () => {
-  assert.equal(TRACK_SECTIONS.length, 7);
+  assert.equal(TRACK_SECTIONS.length, 8);
   for (const s of TRACK_SECTIONS) {
     for (const l of LEVELS) {
       assert.ok(s.levels[l.key].topics.length >= 3, `${s.key}/${l.key} needs at least 3 topics`);
@@ -45,6 +46,9 @@ test('Learning tracks: circuit catalog is complete and well formed', () => {
     'closed-loop dc drive', 'regenerative braking', 'plc motor start / stop', 'self-latching circuit',
     'motor forward / reverse', 'star–delta reduced-voltage start', 'sequential start / stop of two motors',
     'closed-loop pid temperature control', 'multi-axis motion control', 'networked multi-plc coordination',
+    'series power supply', 'series-pass regulator', 'bench supply with current limit',
+    'switched-mode power supply', 'buck converter', 'boost converter', 'isolated flyback',
+    'ic power supply', '7805 fixed 5 v', 'lm317 adjustable', 'multi-rail',
   ]) {
     assert.ok(titles.includes(needle), `missing required circuit: ${needle}`);
   }
@@ -63,6 +67,28 @@ test('Function tags link the same circuit from multiple sections', () => {
   for (const t of FN_TAGS) {
     assert.equal(t.count, circuitsWithTag(t.tag).length);
     assert.ok(t.count >= 1);
+  }
+});
+
+test('Every circuit has a complete standard device profile (internal, external, logic, params, applications, practice)', () => {
+  assert.ok(Object.keys(PROFILES).length >= 60, 'expected a full profile library');
+  for (const key of Object.keys(PROFILE_FOR_CIRCUIT)) {
+    assert.ok(TRACK_CIRCUITS.some((c) => c.id === key), `profile map points at unknown circuit ${key}`);
+  }
+  for (const c of TRACK_CIRCUITS) {
+    assert.ok(PROFILE_FOR_CIRCUIT[c.id]?.length, `${c.id} has no profile mapping`);
+    const profs = profilesForCircuit(c.id);
+    assert.ok(profs.length >= 1, `${c.id} resolves no profiles`);
+    for (const p of profs) {
+      assert.ok(PROFILE_FAMILIES.includes(p.family), `${p.key} has unknown family ${p.family}`);
+      assert.ok(p.internal.length >= 2, `${p.key} needs internal structure`);
+      assert.ok(p.external.length >= 2, `${p.key} needs external characteristics`);
+      assert.ok(p.logic.length >= 1, `${p.key} needs logic / truth table`);
+      assert.ok(p.params.length >= 3, `${p.key} needs typical parameters`);
+      assert.ok(p.applications.length >= 1, `${p.key} needs applications`);
+      assert.ok(p.practice.length > 10, `${p.key} needs a practice circuit`);
+      assert.ok(p.tags.length >= 1, `${p.key} needs cross-reference tags`);
+    }
   }
 });
 

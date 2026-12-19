@@ -2,7 +2,7 @@
    Circuits are tagged by FUNCTION (e.g. #amplifier, #filter, #adc, #counter, #pid) so one part or
    circuit can appear in more than one section and still link to the same detail page. */
 
-export type TrackKey = 'sensors' | 'measurement' | 'dcm' | 'analog' | 'combinational' | 'sequential' | 'plc';
+export type TrackKey = 'sensors' | 'measurement' | 'dcm' | 'analog' | 'combinational' | 'sequential' | 'plc' | 'power';
 export type LevelKey = 'beginner' | 'intermediate' | 'advanced';
 
 export interface TrackCircuit {
@@ -134,6 +134,20 @@ export const TRACK_SECTIONS: TrackSection[] = [
       beginner: { topics: ['PLC hardware: CPU, DI, DO, AI, AO, power supply', 'Cyclic scan: input sampling → program execution → output refresh', 'Ladder diagram basics', 'Normally open and normally closed contacts'] },
       intermediate: { topics: ['On-delay, off-delay and retentive timers', 'Counters and comparison instructions', 'Bit logic instructions', 'Subroutines and modular programming'] },
       advanced: { topics: ['PID control instructions', 'Motion control: axis configuration, absolute / relative positioning', 'High-speed counters', 'Communication: PROFINET / Ethernet', 'SFC sequential function chart and structured text'] },
+    },
+  },
+  {
+    key: 'power',
+    title: 'Power Supplies',
+    shortTitle: 'Power',
+    eyebrow: 'Section 8 · AC and DC → clean regulated rails',
+    description: 'Series (linear) supplies, switched-mode supplies and IC-based supplies, each from simple to complex: from zener + pass transistor to flyback isolation and multi-rail bench supplies.',
+    accent: '#4ade80',
+    crossNote: 'Uses rectifiers, filters, regulators and feedback from Analog Electronics. Look for #power-supply, #regulator, #rectifier, #smps, #linear-supply and #ic-supply.',
+    levels: {
+      beginner: { topics: ['Linear supply chain: transformer → rectifier → filter → regulator', 'Zener reference and emitter-follower series pass', 'Switching converter blocks: switch, inductor, diode, capacitor', 'Three-terminal fixed IC regulators 78xx / 79xx'] },
+      intermediate: { topics: ['Series-pass error amplifier, reference and feedback divider', 'Buck and boost duty cycle, ripple and efficiency', 'Adjustable IC regulator LM317 and protection', 'Dropout, line regulation and load regulation'] },
+      advanced: { topics: ['Lab bench supply with current limit and foldback', 'Isolated flyback SMPS and safety barriers', 'Multi-rail supplies and sequencing', 'Thermal design, EMI and loop stability'] },
     },
   },
 ];
@@ -638,6 +652,89 @@ export const TRACK_CIRCUITS: TrackCircuit[] = [
     watch: ['Press MOVE TO B: travel, hoist and load move together.', 'E-STOP stops all motion immediately.', 'Network timeout must drop outputs to a safe state.'],
     topics: ['Communication: PROFINET / Ethernet', 'SFC programming', 'Structured text', 'PID control instructions'], fnTags: ['plc', 'network', 'profinet', 'motion', 'safety'],
   },
+
+  /* ----------------------------- POWER SUPPLIES ----------------------------- */
+  {
+    id: 'pwr-b1', section: 'power', level: 'beginner', kind: 'trk-pwr-series-simple',
+    title: 'Series Power Supply — Simple (Zener Shunt Regulator)',
+    spec: '230 V AC 50 Hz · 10:1 transformer · 5.1 V DC · 50 mA',
+    short: 'Transformer, rectifier, series resistor and a zener diode make the simplest regulated DC supply.',
+    principle: 'The transformer steps 230 V AC down, the bridge rectifies it and the capacitor smooths it. A series resistor drops the extra voltage and feeds a zener diode. The zener conducts just enough to hold the load node at its 5.1 V breakdown voltage while the input ripples.',
+    watch: ['The zener clamps the output at 5.1 V while the input ripples.', 'The series resistor carries both the zener current and the load current.', 'The zener must keep a minimum current; a heavy load pulls the output down.'],
+    topics: ['Linear supply chain', 'Zener reference', 'Series resistor and shunt regulation'], fnTags: ['power-supply', 'linear-supply', 'series-supply', 'zener', 'rectifier'],
+  },
+  {
+    id: 'pwr-i1', section: 'power', level: 'intermediate', kind: 'trk-pwr-series-int',
+    title: 'Series Power Supply — Intermediate (Series-Pass Regulator)',
+    spec: '230 V AC · transformer + bridge · 12 V DC · error amplifier + pass transistor',
+    short: 'An op-amp error amplifier compares a reference with output feedback and drives the series pass transistor.',
+    principle: 'The bridge and capacitor make an unregulated DC rail. A zener sets the reference on one op-amp input. A resistor divider samples the output and feeds the other input. The op-amp drives the NPN pass transistor base so the output stays at the set voltage when the line or the load changes.',
+    watch: ['Raise the load: the feedback loop holds the output voltage.', 'The pass transistor drops the extra input voltage and gets warm.', 'Dropout happens when the input falls below Vout plus headroom.'],
+    topics: ['Series-pass error amplifier', 'Reference and feedback divider', 'Line and load regulation'], fnTags: ['power-supply', 'linear-supply', 'series-supply', 'regulator', 'feedback', 'op-amp'],
+  },
+  {
+    id: 'pwr-a1', section: 'power', level: 'advanced', kind: 'trk-pwr-series-adv',
+    title: 'Series Power Supply — Complex (Bench Supply with Current Limit)',
+    spec: '230 V AC · 0–30 V adjustable · 0–2 A current limit · OVP',
+    short: 'Adjustable series regulator with current sensing, current limit, foldback and over-voltage protection.',
+    principle: 'A reference and a voltage-setting divider set the output. A low-value sense resistor in series with the load makes a voltage proportional to load current. A second op-amp takes over the pass transistor drive when that voltage reaches the current-limit setpoint, so the output voltage falls and the current stays at the set value.',
+    watch: ['Short the output: current limit takes over and the voltage folds back.', 'Set the voltage first, then set the current limit.', 'The pass transistor dissipates the most heat at low output voltage and high current.'],
+    topics: ['Adjustable series regulator', 'Current limiting and foldback', 'Over-voltage and thermal protection', 'Loop stability and compensation'], fnTags: ['power-supply', 'linear-supply', 'series-supply', 'regulator', 'current-limit', 'feedback'],
+  },
+  {
+    id: 'pwr-b2', section: 'power', level: 'beginner', kind: 'trk-pwr-smps-simple',
+    title: 'Switched-Mode Power Supply — Simple (Buck Converter)',
+    spec: '12 V DC input · buck converter · 5 V output · 2 A',
+    short: 'A switch, inductor, diode and capacitor step 12 V DC down to 5 V DC with low loss.',
+    principle: 'A switch connects the 12 V input to an inductor for part of each cycle. When the switch opens, the freewheel diode carries the inductor current. The LC filter turns the pulse train into steady DC. Feedback sets the duty cycle, so Vout ≈ D × Vin.',
+    watch: ['Duty cycle 0.42 gives about 5 V from 12 V.', 'Ripple falls with a larger inductor or a higher switching frequency.', 'The switch is either on or off, so very little power is lost as heat.'],
+    topics: ['Switching converter blocks', 'Duty cycle and output voltage', 'Inductor and capacitor filter', 'Efficiency vs linear supply'], fnTags: ['power-supply', 'switching', 'smps', 'buck', 'regulator', 'inductor'],
+  },
+  {
+    id: 'pwr-i2', section: 'power', level: 'intermediate', kind: 'trk-pwr-smps-int',
+    title: 'Switched-Mode Power Supply — Intermediate (Boost Converter)',
+    spec: '5 V DC input · boost converter · 12 V output · 1 A',
+    short: 'A boost converter raises 5 V DC to 12 V DC with a switch, inductor, diode and feedback.',
+    principle: 'When the switch closes, current builds up in the inductor from the 5 V input. When the switch opens, the inductor voltage adds to the input and pushes current through the diode into the output capacitor. Feedback adjusts the duty cycle so Vout = Vin / (1 − D).',
+    watch: ['Duty cycle 0.58 raises 5 V to about 12 V.', 'Switch and diode must handle the higher output voltage.', 'Input current is higher than output current in a boost converter.'],
+    topics: ['Boost topology', 'Energy storage in the inductor', 'Duty cycle and feedback', 'Component stress and ripple'], fnTags: ['power-supply', 'switching', 'smps', 'boost', 'regulator', 'inductor'],
+  },
+  {
+    id: 'pwr-a2', section: 'power', level: 'advanced', kind: 'trk-pwr-smps-adv',
+    title: 'Switched-Mode Power Supply — Complex (Isolated Flyback SMPS)',
+    spec: '230 V AC · flyback transformer · 12 V / 2 A · opto-isolated feedback',
+    short: 'A flyback converter transfers energy across a transformer and regulates the output through an isolated feedback path.',
+    principle: 'The high-voltage DC bus switches the primary winding. Energy stored in the core moves to the secondary during the off time. A secondary rectifier and capacitor make the DC output. An isolation amplifier or optocoupler returns the error signal to the controller on the primary side.',
+    watch: ['The transformer gives both voltage scaling and safety isolation.', 'Feedback crosses the barrier without a direct connection.', 'A snubber protects the switch from leakage-inductance spikes.'],
+    topics: ['Flyback topology', 'Isolation and safety barriers', 'Opto / isolated feedback', 'Snubber, EMI and protection'], fnTags: ['power-supply', 'switching', 'smps', 'flyback', 'isolation', 'transformer', 'feedback'],
+  },
+  {
+    id: 'pwr-b3', section: 'power', level: 'beginner', kind: 'trk-pwr-ic-simple',
+    title: 'IC Power Supply — Simple (7805 Fixed 5 V)',
+    spec: '230 V AC · transformer + bridge · 7805 · +5 V / 1 A',
+    short: 'A three-terminal 7805 IC takes an unregulated DC input and holds a fixed 5 V output.',
+    principle: 'The transformer, bridge and filter capacitor make an unregulated DC input of about 12 V. Inside the 7805, a reference, error amplifier and series pass transistor hold the output at 5 V. Input and output capacitors keep the regulator stable.',
+    watch: ['The input must stay above about 7 V for good regulation.', 'The output stays at 5 V while the load changes.', 'Power lost in the IC = (Vin − Vout) × load current.'],
+    topics: ['Three-terminal IC regulators', 'Rectifier and filter stage', 'Fixed output voltage', 'Dropout and thermal limits'], fnTags: ['power-supply', 'ic-supply', 'regulator', 'linear-supply', 'rectifier', 'ldo'],
+  },
+  {
+    id: 'pwr-i3', section: 'power', level: 'intermediate', kind: 'trk-pwr-ic-int',
+    title: 'IC Power Supply — Intermediate (LM317 Adjustable)',
+    spec: '230 V AC · bridge · LM317 · 1.25–15 V adjustable',
+    short: 'An LM317 regulator uses one resistor divider to set any output from 1.25 V upward.',
+    principle: 'The LM317 keeps 1.25 V between its output and adjust terminal. A divider from output to adjust and from adjust to ground sets the output: Vout = 1.25 × (1 + R2 / R1). Protection inside the IC limits current and heat.',
+    watch: ['Change R2 and watch the output voltage move.', 'The IC needs about 1.5–2 V headroom above the output.', 'Add protection diodes when the output capacitor is large.'],
+    topics: ['Adjustable three-terminal regulator', 'Feedback divider design', 'Current and thermal protection', 'Capacitor selection and stability'], fnTags: ['power-supply', 'ic-supply', 'regulator', 'linear-supply', 'adjustable'],
+  },
+  {
+    id: 'pwr-a3', section: 'power', level: 'advanced', kind: 'trk-pwr-ic-adv',
+    title: 'IC Power Supply — Complex (Multi-Rail ±12 V / +5 V)',
+    spec: '230 V AC · +12 V, −12 V and +5 V rails · 78xx / 79xx / LM317',
+    short: 'One transformer and bridge feed positive, negative and 5 V IC regulators for a complete bench supply.',
+    principle: 'A centre-tap transformer and bridge make positive and negative unregulated rails. A 7812 and a 7912 regulate ±12 V for analog stages. An LM317 or 7805 makes +5 V for digital logic. Each rail has its own output capacitor and all rails share one 0 V ground.',
+    watch: ['Each rail holds its own voltage under load.', 'The negative regulator needs a negative input.', 'Keep one shared ground as the 0 V reference.'],
+    topics: ['Multi-rail supply architecture', 'Positive and negative regulators', 'Grounding and decoupling', 'Sequencing and protection'], fnTags: ['power-supply', 'ic-supply', 'multi-rail', 'regulator', 'linear-supply', 'rectifier'],
+  },
 ];
 
 export const getTrackCircuit = (id: string): TrackCircuit | undefined => TRACK_CIRCUITS.find((c) => c.id === id);
@@ -678,6 +775,28 @@ const TAG_HINTS: Record<string, [string, string]> = {
   rectifier: ['Rectifier', 'Converts AC to DC with diodes.'],
   oscillator: ['Oscillator', 'Generates a periodic signal without an input.'],
   opamp: ['Op-amp', 'Operational amplifier building blocks and feedback.'],
+  'op-amp': ['Op-amp', 'Operational amplifier building blocks and feedback.'],
+  'power-supply': ['Power supply', 'AC or DC input → clean regulated DC output.'],
+  'linear-supply': ['Linear supply', 'Series or shunt regulator: low noise, higher heat.'],
+  'series-supply': ['Series supply', 'Pass element in series with the load holds the output steady.'],
+  smps: ['SMPS', 'Switched-mode supply: switch, inductor, diode, capacitor and feedback.'],
+  switching: ['Switching converter', 'PWM duty cycle sets the output voltage.'],
+  buck: ['Buck', 'Step-down switching converter.'],
+  boost: ['Boost', 'Step-up switching converter.'],
+  flyback: ['Flyback', 'Isolated SMPS that stores energy in a coupled inductor.'],
+  'ic-supply': ['IC supply', 'Three-terminal IC regulators: 78xx, 79xx, LM317, LDO.'],
+  'multi-rail': ['Multi-rail', 'Positive, negative and logic rails from one supply.'],
+  zener: ['Zener', 'Reverse breakdown diode used as a voltage reference.'],
+  'current-limit': ['Current limit', 'Current-sense feedback that limits output current.'],
+  ldo: ['LDO', 'Low-dropout linear regulator.'],
+  diode: ['Diode', 'PN junction: one-way conduction and rectification.'],
+  bjt: ['BJT', 'NPN / PNP transistor: amplifier and switch.'],
+  transistor: ['Transistor', 'BJT or MOSFET used for gain or switching.'],
+  mosfet: ['MOSFET', 'Voltage-controlled switch and amplifier.'],
+  thermistor: ['Thermistor', 'NTC / PTC temperature-dependent resistor.'],
+  bridge: ['Bridge', 'Wheatstone bridge turns a resistance change into a differential voltage.'],
+  'sample-hold': ['Sample & hold', 'Captures a changing voltage for the ADC.'],
+  'power-amp': ['Power amp', 'Class AB push–pull output stage.'],
 };
 
 export const FN_TAGS: FnTagInfo[] = (() => {
