@@ -1,1 +1,1 @@
-export type ScreenKey = 'overview' | 'dashboard' | 'editor' | 'examples' | 'projects';
+export type ScreenKey = 'overview' | 'dashboard' | 'tracks' | 'examples' | 'projects' | 'editor';

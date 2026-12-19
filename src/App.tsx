@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
-import { BookOpen, ChevronRight, FolderOpen, Gauge, Home, LogIn, Menu, Plus, Wrench, X, Zap } from 'lucide-react';
+import { BookOpen, ChevronRight, FolderOpen, Gauge, Home, Layers, LogIn, Menu, Plus, Wrench, X, Zap } from 'lucide-react';
 import { Landing } from './components/Landing';
 import { Dashboard } from './components/Dashboard';
 import { Examples } from './components/Examples';
+import { Tracks } from './components/Tracks';
+import { TRACK_CIRCUITS, type TrackCircuit } from './data/tracks';
 import { MyProjects } from './components/MyProjects';
 import { Workbench, type EditorLoad } from './workbench/Workbench';
-import type { Circuit } from './data/circuits';
+import { CIRCUITS, type Circuit } from './data/circuits';
 import { useCloudUser } from './lib/cloud';
-import { addSimSeconds, getProfile, mergeProfileName, recordOpen, syncProfileFromCloud, useProfile } from './lib/progress';
+import { addSimSeconds, getProfile, mergeProfileName, recordOpen, recordTrackOpen, syncProfileFromCloud, useProfile } from './lib/progress';
 import { syncProjectsFromCloud, useProjects, type SavedProject } from './lib/projects';
 import type { ScreenKey } from './lib/nav';
 
@@ -16,6 +18,7 @@ const NAV_ITEMS: { id: ScreenKey; label: string; icon: typeof Home }[] = [
   { id: 'overview', label: 'Home', icon: Home },
   { id: 'dashboard', label: 'Dashboard', icon: Gauge },
   { id: 'editor', label: 'Circuit Studio', icon: Wrench },
+  { id: 'tracks', label: 'Learning Tracks', icon: Layers },
   { id: 'examples', label: 'Examples', icon: BookOpen },
   { id: 'projects', label: 'My Projects', icon: FolderOpen },
 ];
@@ -73,6 +76,12 @@ export default function App() {
     navigate('editor');
   };
 
+  const openTrackCircuit = (circuit: TrackCircuit) => {
+    recordTrackOpen(circuit.id, circuit.title);
+    setEditorLoad({ id: nextLoadId(), kind: 'example', title: circuit.title, exampleKind: circuit.kind, note: circuit.short });
+    navigate('editor');
+  };
+
   const openProject = (p: SavedProject) => {
     setEditorLoad({ id: nextLoadId(), kind: 'project', project: p.project, settings: p.settings, name: p.name, projectId: p.id });
     navigate('editor');
@@ -91,6 +100,7 @@ export default function App() {
     if (screen === 'overview') return 'Home';
     if (screen === 'dashboard') return 'Dashboard';
     if (screen === 'editor') return 'Circuit Studio';
+    if (screen === 'tracks') return 'Learning Tracks';
     if (screen === 'examples') return 'Examples';
     return 'My Projects';
   })();
@@ -125,7 +135,8 @@ export default function App() {
                   >
                     <Icon size={15} />
                     <span className="flex-1">{item.label}</span>
-                    {item.id === 'examples' && <span className="rounded-md bg-panel2 px-1.5 py-0.5 font-mono text-[8px] font-bold text-slate-500">21</span>}
+                    {item.id === 'tracks' && <span className="rounded-md bg-panel2 px-1.5 py-0.5 font-mono text-[8px] font-bold text-slate-500">{TRACK_CIRCUITS.length}</span>}
+                    {item.id === 'examples' && <span className="rounded-md bg-panel2 px-1.5 py-0.5 font-mono text-[8px] font-bold text-slate-500">{CIRCUITS.length}</span>}
                     {item.id === 'projects' && <span className="rounded-md bg-panel2 px-1.5 py-0.5 font-mono text-[8px] font-bold text-slate-500">{projects.length}</span>}
                   </button>
                 );
@@ -170,10 +181,10 @@ export default function App() {
 
             <div className="mx-2.5 mb-3 rounded-xl border border-line bg-panel/70 px-3 py-2.5">
               <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="font-mono">{profile.completed.length}/21 examples opened</span>
+                <span className="font-mono">{profile.completed.length + (profile.trackOpened?.length ?? 0)}/{CIRCUITS.length + TRACK_CIRCUITS.length} circuits opened</span>
                 <span className="font-mono text-brand">{getProfile().xp} XP</span>
               </div>
-              <span className="mt-2 block h-1 overflow-hidden rounded-full bg-white/[0.06]"><i className="block h-full rounded-full bg-brand" style={{ width: `${(profile.completed.length / 21) * 100}%` }} /></span>
+              <span className="mt-2 block h-1 overflow-hidden rounded-full bg-white/[0.06]"><i className="block h-full rounded-full bg-brand" style={{ width: `${((profile.completed.length + (profile.trackOpened?.length ?? 0)) / (CIRCUITS.length + TRACK_CIRCUITS.length)) * 100}%` }} /></span>
             </div>
           </aside>
         </>
@@ -218,6 +229,7 @@ export default function App() {
           {screen === 'dashboard' && (
             <Dashboard cloud={cloud} onOpenEditor={openEditorBlank} onOpenProject={openProject} onOpenExamples={() => navigate('examples')} onOpenProjects={() => navigate('projects')} />
           )}
+          {screen === 'tracks' && <Tracks onOpenCircuit={openTrackCircuit} onOpenStudio={openEditorBlank} onOpenExamples={() => navigate('examples')} />}
           {screen === 'examples' && <Examples onOpenExample={openExample} />}
           {screen === 'projects' && <MyProjects onOpenProject={openProject} onNewProject={openEditorBlank} onOpenExamples={() => navigate('examples')} />}
           {screen === 'editor' && (

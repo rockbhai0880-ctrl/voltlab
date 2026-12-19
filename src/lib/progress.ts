@@ -11,6 +11,8 @@ export interface Profile {
   name: string;
   completed: number[];
   opened: number[];
+  /** Learning-track circuit ids (e.g. 'ana-i2') opened in the studio. */
+  trackOpened?: string[];
   seconds: number;
   xp: number;
   streak: number;
@@ -39,6 +41,7 @@ export function defaultProfile(): Profile {
     name: 'Engineer',
     completed: [],
     opened: [],
+    trackOpened: [],
     seconds: 0,
     xp: 0,
     streak: 0,
@@ -55,7 +58,7 @@ export function loadProfile(): Profile {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw) as Partial<Profile>;
-      return { ...defaultProfile(), ...p, completed: p.completed ?? [], opened: p.opened ?? [], activity: p.activity ?? [] };
+      return { ...defaultProfile(), ...p, completed: p.completed ?? [], opened: p.opened ?? [], trackOpened: p.trackOpened ?? [], activity: p.activity ?? [] };
     }
   } catch {
     /* ignore corrupt storage */
@@ -122,6 +125,17 @@ export function recordOpen(id: number, title: string) {
     return;
   }
   const next = addActivity({ ...p, opened: [...p.opened, id], xp: p.xp + 10 }, 'open', `Opened circuit ${String(id).padStart(2, '0')} · ${title}`);
+  persist({ ...next, updatedAt: Date.now() });
+}
+
+export function recordTrackOpen(id: string, title: string) {
+  const p = touchStreak(current);
+  const opened = p.trackOpened ?? [];
+  if (opened.includes(id)) {
+    persist({ ...p, updatedAt: Date.now() });
+    return;
+  }
+  const next = addActivity({ ...p, trackOpened: [...opened, id], xp: p.xp + 10 }, 'open', `Opened circuit ${id.toUpperCase()} · ${title}`);
   persist({ ...next, updatedAt: Date.now() });
 }
 

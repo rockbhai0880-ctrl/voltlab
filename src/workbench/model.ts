@@ -3,6 +3,7 @@
 import { EXTRA_BOX_SPEC, EXTRA_LABEL_PREFIX, EXTRA_LIBRARY_GROUPS, extraTerminalDefs } from './electronicsData';
 import { sensorResistanceOhm, solveAnalogNetwork, type AnalogReading } from './analogSolver';
 import { solveDigitalNetwork, type DigitalReading } from './digitalSolver';
+import { trackExampleProject } from './trackExamples';
 
 export type { AnalogReading, DigitalReading };
 
@@ -2128,6 +2129,8 @@ function singlePhaseCapProject(title: string, note?: string): WBProject {
 
 /** Maps every example circuit to its own authentic project in the editor. */
 export function exampleProject(title: string, kind: string, note?: string): WBProject {
+  const track = trackExampleProject(title, kind, note);
+  if (track) return track;
   if (kind === 'tank' || kind === 'plc-tank') return waterTankProject(title, note);
   if (kind === 'traffic') return trafficProject(title, note);
   if (kind === 'dc') return dcCircuitProject(title, note);
