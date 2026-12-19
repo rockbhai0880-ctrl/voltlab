@@ -1,6 +1,7 @@
 # VoltLab Sim source import
 # sync 2026-12-18: reference line-art schematic v2, wire editing, 440% zoom
 # sync 2: hide unused auxiliary symbols in example schematics
+# sync 3: learning tracks - 7 sections x 3 levels, 54 built-in circuits, function tags
 name: Import source
 on:
   push:
