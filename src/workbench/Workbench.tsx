@@ -1,25 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import gsap from 'gsap';
 import {
+  ArrowLeft,
   BookOpen,
   Box,
   Cable,
   Camera,
+  ChevronDown,
   CircuitBoard,
   Copy,
   Download,
+  Droplets,
   FolderOpen,
   Gauge,
   Grid3X3,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   Monitor,
-  PencilLine,
   Play,
+  Plus,
   Redo2,
   RotateCcw,
   RotateCw,
+  Save,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Square,
   Trash2,
@@ -27,7 +34,9 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  Wrench,
   X,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,6 +45,7 @@ import {
   DEFAULT_SETTINGS,
   LIBRARY,
   WIRE_COLORS,
+  autoAlignProject,
   defaultRuntime,
   emptyProject,
   exampleProject,
@@ -51,6 +61,7 @@ import {
   type Kit,
   type ModeKey,
   type TemplateKey,
+  type TimerPhase,
   type ViewKey,
   type WBComp,
   type WBProject,
@@ -61,8 +72,10 @@ import {
   type WireColorKey,
 } from './model';
 import { WorkbenchCanvas } from './Canvas';
+import { Panel3D } from './Panel3D';
+import { LibrarySymbolIcon } from './IecSymbols';
 import { ClampMeter, LogicAnalyzer, Multimeter, Oscilloscope, meterReading, type MeterMode } from './Instruments';
-import { nearestTerm, schTerms, termPosFor } from './schematic';
+import { nearestTerm, schTerms } from './schematic';
 import { runDrc } from './drc';
 import { ensureAudio, playSound, setSoundEnabled, type SoundName } from './sound';
 import { cloudSet } from '../lib/progress';
@@ -77,7 +90,8 @@ export type EditorLoad =
 const DRAFT_KEY = 'voltlab.editor.draft';
 const SOUND_KEY = 'voltlab.workbench.sound';
 
-type SideTab = 'props' | 'drc' | 'faults' | 'log';
+type NavMenu = null | 'view' | 'tools';
+type ToolModal = null | 'add' | 'drc' | 'faults' | 'log';
 type LogKind = 'info' | 'ok' | 'warn' | 'bad' | 'wire';
 type FaultKind = 'overload' | 'short' | 'overvoltage' | 'phaseLoss' | 'fuse';
 
@@ -91,7 +105,7 @@ interface WBLog {
 type DragState =
   | { kind: 'pan'; sx: number; sy: number; px: number; py: number }
   | { kind: 'comp'; id: string; dx: number; dy: number; moved: boolean }
-  | { kind: 'wire-bend'; id: string; wx: number; wy: number; bend0: number; vertical: boolean; armed: boolean }
+  | { kind: 'wire-bend'; id: string; wx: number; wy: number; bendX0: number; bendY0: number; armed: boolean }
   | { kind: 'wire-end'; id: string; end: 'from' | 'to' }
   | null;
 
@@ -104,7 +118,7 @@ function stripSchFor(project: WBProject, compId: string): WBProject {
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
-const snap = (v: number) => Math.round(v / 10) * 10;
+const snap = (v: number) => Math.round(v / 20) * 20;
 
 const VIEW_DIMS = { landscape: { w: 1200, h: 760 }, portrait: { w: 760, h: 1200 } } as const;
 const shortName = (label: string) => label.split(/[·\s]/)[0] || label;
@@ -136,22 +150,45 @@ function sanitizeProject(raw: WBProject): WBProject {
       props: c.props && typeof c.props === 'object' ? c.props : {},
     }));
   const ids = new Set(components.map((c) => c.id));
+  const compById = new Map(components.map((c) => [c.id, c]));
+  const migrateAux = (compId: string, term: string) => {
+    const c = compById.get(compId);
+    if (c?.kit === 'contactor' && (term === '31' || term === '32')) return term === '31' ? '33' : '34';
+    return term;
+  };
   const wires = raw.wires
     .filter((w) => w && ids.has(w.from?.comp) && ids.has(w.to?.comp))
     .map((w, i) => ({
       ...w,
+      from: { ...w.from, term: migrateAux(w.from.comp, w.from.term) },
+      to: { ...w.to, term: migrateAux(w.to.comp, w.to.term) },
       number: Number.isFinite(w.number) ? w.number : i + 1,
       color: (Object.keys(WIRE_COLORS) as WireColorKey[]).includes(w.color) ? w.color : 'red',
     }));
   const template = ['dol', 'jog', 'dol-lamp', 'custom'].includes(raw.template) ? raw.template : 'custom';
+  const migratedParts = raw.sch?.parts && typeof raw.sch.parts === 'object'
+    ? Object.fromEntries(
+        Object.entries(raw.sch.parts).map(([key, val]) => {
+          const m = key.match(/^([^:]+):aux:31$/);
+          if (m && compById.get(m[1])?.kit === 'contactor') return [`${m[1]}:aux:33`, val];
+          return [key, val];
+        }),
+      )
+    : undefined;
   const sch = raw.sch && typeof raw.sch === 'object'
     ? {
         terms: raw.sch.terms && typeof raw.sch.terms === 'object' ? raw.sch.terms : undefined,
-        parts: raw.sch.parts && typeof raw.sch.parts === 'object' ? raw.sch.parts : undefined,
+        parts: migratedParts,
       }
     : undefined;
-  const machine = ['tank', 'conveyor', 'crane', 'lift'].includes(String(raw.machine)) ? raw.machine : undefined;
-  let out: WBProject = { name: raw.name || 'Untitled circuit', template, components, wires, sch, machine, note: typeof raw.note === 'string' ? raw.note : undefined };
+  const machine = ['tank', 'conveyor', 'crane', 'lift', 'traffic'].includes(String(raw.machine)) ? raw.machine : undefined;
+  const validAuto = ['rev-auto', 'rev-auto-manual', 'star-delta', 'star-delta-manual', 'traffic', 'timed-seq', 'off-delay', 'cyclic'];
+  const autoMode = validAuto.includes(String(raw.autoMode)) ? raw.autoMode : undefined;
+  const timerCfg = raw.timerCfg && typeof raw.timerCfg === 'object'
+    && Number.isFinite(raw.timerCfg.fwdS) && Number.isFinite(raw.timerCfg.pauseS) && Number.isFinite(raw.timerCfg.revS)
+    ? { fwdS: raw.timerCfg.fwdS, pauseS: raw.timerCfg.pauseS, revS: raw.timerCfg.revS }
+    : undefined;
+  let out: WBProject = { name: raw.name || 'Untitled circuit', template, components, wires, sch, machine, autoMode, timerCfg, note: typeof raw.note === 'string' ? raw.note : undefined };
   // Upgrade old saved starter circuits to the reference two-column schematic layout.
   const starterIds = ['sup', 'q1', 'km1', 'f1', 'm1', 'fu2', 'sb1', 'sb2'];
   if (!raw.sch && starterIds.every((id) => components.some((c) => c.id === id))) {
@@ -192,7 +229,7 @@ function initialFromLoad(load: EditorLoad): { project: WBProject; settings: WBSe
     return {
       project: sanitizeProject(load.project),
       settings: {
-        supplyV: clamp(Number(load.settings?.supplyV) || 415, 360, 450),
+        supplyV: clamp(Number(load.settings?.supplyV) || 415, 110, 690),
         loadPct: clamp(Number(load.settings?.loadPct) || 1, 0, 2.5),
       },
       savedId: load.projectId,
@@ -233,19 +270,25 @@ const CONTACTOR_OPTIONS: ContactorOption[] = [
   { value: '9A|1NO', label: '9 A · 13–14 only', ratedA: 9, aux: '1NO' },
   { value: '12A|none', label: '12 A · no auxiliary', ratedA: 12, aux: 'none' },
   { value: '12A|1NO1NC', label: '12 A · 13–14 + 21–22', ratedA: 12, aux: '1NO1NC' },
+  { value: '12A|2NO2NC', label: '12 A · 2 NO + 2 NC', ratedA: 12, aux: '2NO2NC' },
   { value: '18A|1NO1NC', label: '18 A · 13–14 + 21–22', ratedA: 18, aux: '1NO1NC' },
   { value: '25A|2NO2NC', label: '25 A · 2 NO + 2 NC', ratedA: 25, aux: '2NO2NC' },
   { value: '32A|1NO1NC', label: '32 A · 13–14 + 21–22', ratedA: 32, aux: '1NO1NC' },
+  { value: 'timer|1NO1NC', label: 'Timer · On-Delay TON (1 NO + 1 NC)', ratedA: 25, aux: '1NO1NC' },
 ];
 const MCB_RATINGS = [10, 16, 20, 25, 32];
 const OL_OPTIONS = [
   { value: '4-6.3', label: '4–6.3 A thermal range', min: 4, max: 6.3 },
   { value: '5.5-8', label: '5.5–8 A thermal range', min: 5.5, max: 8 },
+  { value: '9-13', label: '9–13 A thermal range', min: 9, max: 13 },
 ];
 const PB_OPTIONS = [
   { value: 'start', label: 'Start · NO contact 3–4' },
   { value: 'stop', label: 'Stop · NC contact 1–2' },
   { value: 'estop', label: 'E-stop · latching NC 1–2' },
+  { value: 'selector', label: 'Selector · latching NO 13–14' },
+  { value: 'float-no', label: 'Float low · NO contact 13–14' },
+  { value: 'float-nc', label: 'Float high · NC contact 11–12' },
 ];
 const LAMP_OPTIONS = [
   { value: 'green', label: 'Green · run / healthy' },
@@ -256,6 +299,8 @@ const LAMP_OPTIONS = [
 const MOTOR_OPTIONS = [
   { value: '1.5kW', label: '1.5 kW · 3.4 A', kw: 1.5, fla: 3.4, ratedA: 3.4 },
   { value: '3kW', label: '3 kW · 6.8 A', kw: 3, fla: 6.8, ratedA: 6.8 },
+  { value: '4kW', label: '4 kW · 7.5 A', kw: 4, fla: 7.5, ratedA: 7.5 },
+  { value: '5.5kW', label: '5.5 kW · 10.5 A', kw: 5.5, fla: 10.5, ratedA: 10.5 },
 ];
 const FUSE_OPTIONS = [2, 6, 16];
 
@@ -263,10 +308,12 @@ const FUSE_OPTIONS = [2, 6, 16];
 
 export function Workbench({
   loadRequest,
+  onBack,
   onOpenExamples,
   onOpenProjects,
 }: {
   loadRequest: EditorLoad;
+  onBack?: () => void;
   onOpenExamples?: () => void;
   onOpenProjects?: () => void;
 }) {
@@ -284,9 +331,10 @@ export function Workbench({
   const simSpeedRef = useRef(1);
   const [instrumentId, setInstrumentId] = useState<string | null>(null);
   const [libQuery, setLibQuery] = useState('');
-  const [mobileLibOpen, setMobileLibOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1020);
   const [libCat, setLibCat] = useState('power');
-  const [sideTab, setSideTab] = useState<SideTab>('props');
+  const [navMenu, setNavMenu] = useState<NavMenu>(null);
+  const [toolModal, setToolModal] = useState<ToolModal>(null);
+  const [editOpen, setEditOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedWire, setSelectedWire] = useState<string | null>(null);
   const [wireColor, setWireColor] = useState<WireColorKey>('red');
@@ -308,7 +356,23 @@ export function Workbench({
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; zoom: number; pan: { x: number; y: number }; midView: { x: number; y: number } } | null>(null);
 
-  const [runtime, setRuntimeState] = useState<WBRuntime>(() => defaultRuntime());
+  const [runtime, setRuntimeState] = useState<WBRuntime>(() => {
+    const rt = defaultRuntime();
+    // Initialize low-level float closed (tank starts at 22%) so toggling S1 ON starts filling immediately
+    if (boot.project.machine === 'tank') {
+      for (const c of boot.project.components) {
+        if (c.kit === 'pushbutton' && c.variant === 'float-no') rt.pressed[c.id] = true;
+      }
+    }
+    return rt;
+  });
+  const [tankLevel, setTankLevel] = useState(22);
+  const [tankDrain, setTankDrain] = useState(false);
+  const tankLevelRef = useRef(22);
+  const tankDrainRef = useRef(false);
+  const revTimerRef = useRef<{ phase: TimerPhase; left: number }>({ phase: 'idle', left: 0 });
+  const [revTimerUi, setRevTimerUi] = useState<{ phase: TimerPhase; left: number }>({ phase: 'idle', left: 0 });
+  const heldBtnRef = useRef<{ id: string; downAt: number; releaseTimer?: number } | null>(null);
   const runtimeRef = useRef(runtime);
   const updateRuntime = useCallback((fn: (r: WBRuntime) => WBRuntime) => {
     const next = fn(runtimeRef.current);
@@ -537,9 +601,9 @@ export function Workbench({
         }
       }
 
-      // 3. Contactor thermal / magnetic limit.
+      // 3. Contactor thermal / magnetic limit (skip timer relays & un-energized contactors).
       for (const c of proj.components) {
-        if (c.kit !== 'contactor') continue;
+        if (c.kit !== 'contactor' || c.props.role === 'timer' || !sol.coils[c.id]) continue;
         const key = `km:${c.id}`;
         const rated = c.props.ratedA ?? 12;
         if (!rt.contactorTripped[c.id] && totalI > rated * 1.01) {
@@ -584,6 +648,293 @@ export function Workbench({
         addLog('warn', 'Phase loss: L3 is missing. A running motor single-phases at reduced voltage and higher current.');
       }
       if (!rt.phaseLoss) warnRef.current.phaseLoss = false;
+
+      // 6. Water tank level physics & automatic S2/S3 float switch actuation.
+      if (proj.machine === 'tank') {
+        const pumpOn = Object.values(sol.motors).some((m) => m.on);
+        const prevLvl = tankLevelRef.current;
+        const delta = (pumpOn ? 11 : 0) - (tankDrainRef.current ? 8 : 0);
+        if (delta !== 0) {
+          const nextLvl = clamp(prevLvl + delta * dt, 0, 100);
+          if (Math.abs(nextLvl - prevLvl) > 0.01) {
+            tankLevelRef.current = nextLvl;
+            setTankLevel(nextLvl);
+          }
+        }
+        const lvl = tankLevelRef.current;
+        const hiComp = proj.components.find((c) => c.kit === 'pushbutton' && c.variant === 'float-nc');
+        const loComp = proj.components.find((c) => c.kit === 'pushbutton' && c.variant === 'float-no');
+        const hiOpen = lvl >= 98;
+        const loClosed = lvl <= 25;
+        const needHi = hiComp && !!rt.pressed[hiComp.id] !== hiOpen;
+        const needLo = loComp && !!rt.pressed[loComp.id] !== loClosed;
+        if (needHi || needLo) {
+          updateRuntime((r) => {
+            const p = { ...r.pressed };
+            if (hiComp) p[hiComp.id] = hiOpen;
+            if (loComp) p[loComp.id] = loClosed;
+            return { ...r, pressed: p };
+          });
+          if (needHi && hiOpen) addLog('info', `Tank full (${Math.round(lvl)}%) — high-level float S2 opens.`);
+          if (needLo && loClosed) addLog('info', `Tank low (${Math.round(lvl)}%) — low-level float S3 closes.`);
+        }
+      }
+
+      // 7. Automatic & Manual Star-Delta, Forward/Reverse, and Sequence timer cycles.
+      if (proj.autoMode === 'star-delta' || proj.autoMode === 'star-delta-manual') {
+        const isManualSd = proj.autoMode === 'star-delta-manual';
+        const mcbOpen = proj.components.some((c) => c.kit === 'mcb' && rt.mcbOpen[c.id]);
+        const olTrip = proj.components.some((c) => c.kit === 'overload' && rt.overloadTripped[c.id]);
+        const fuseBlown = proj.components.some((c) => c.id === 'fu2' && rt.fusesBlown[c.id]);
+        const kt1 = proj.components.find((c) => c.id === 'kt1' || c.props.role === 'timer');
+        const cfg = proj.timerCfg ?? { fwdS: 5, pauseS: isManualSd ? 0.15 : 0.4, revS: 0 };
+        const delayS = kt1?.props.delayS ?? cfg.fwdS;
+        const km1On = !!sol.coils.km1;
+        const faulted = mcbOpen || olTrip || fuseBlown || rt.shortFault;
+        const cur = revTimerRef.current;
+
+        if (!km1On || faulted) {
+          if (cur.phase !== 'idle' || (rt.timerPhase && rt.timerPhase !== 'idle')) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => ({ ...r, timerPhase: 'idle' }));
+          }
+        } else if (cur.phase === 'idle') {
+          const next = { phase: 'star' as TimerPhase, left: isManualSd ? 0 : delayS };
+          revTimerRef.current = next;
+          setRevTimerUi(next);
+          updateRuntime((r) => ({ ...r, timerPhase: 'star' }));
+          addLog('info', isManualSd ? 'Manual Star–Delta started in STAR — press -S3 DELTA to switch.' : `Star–Delta timer started — STAR (${delayS} s).`);
+        } else if (cur.phase === 'star') {
+          const s3 = proj.components.find((c) => c.id === 's3');
+          const manualTransfer = isManualSd && !!(s3 && rt.pressed[s3.id]);
+          if (isManualSd) {
+            if (manualTransfer) {
+              const next = { phase: 'sd-pause' as TimerPhase, left: cfg.pauseS };
+              revTimerRef.current = next;
+              setRevTimerUi(next);
+              updateRuntime((r) => ({ ...r, timerPhase: 'sd-pause' }));
+              addLog('info', `Manual Star→Δ pressed — open changeover (${cfg.pauseS} s).`);
+            }
+          } else {
+            const nextLeft = Math.min(cur.left, delayS) - dt;
+            if (nextLeft <= 0) {
+              const next = { phase: 'sd-pause' as TimerPhase, left: cfg.pauseS };
+              revTimerRef.current = next;
+              setRevTimerUi(next);
+              updateRuntime((r) => ({ ...r, timerPhase: 'sd-pause' }));
+              addLog('info', `Star–Delta timer elapsed — changeover pause (${cfg.pauseS} s).`);
+            } else {
+              revTimerRef.current = { phase: 'star', left: nextLeft };
+              setRevTimerUi((prev) => (prev.phase !== 'star' || Math.abs(prev.left - nextLeft) >= 0.08 ? { phase: 'star', left: nextLeft } : prev));
+            }
+          }
+        } else if (cur.phase === 'sd-pause') {
+          const nextLeft = cur.left - dt;
+          if (nextLeft <= 0) {
+            const next = { phase: 'delta' as TimerPhase, left: 0 };
+            revTimerRef.current = next;
+            setRevTimerUi(next);
+            updateRuntime((r) => ({ ...r, timerPhase: 'delta' }));
+            addLog('ok', 'Star–Delta switched to DELTA (full voltage run).');
+          } else {
+            revTimerRef.current = { phase: 'sd-pause', left: nextLeft };
+            setRevTimerUi((prev) => (prev.phase !== 'sd-pause' || Math.abs(prev.left - nextLeft) >= 0.06 ? { phase: 'sd-pause', left: nextLeft } : prev));
+          }
+        }
+      } else if (proj.autoMode === 'traffic') {
+        const s0 = proj.components.find((c) => c.id === 's0');
+        const autoOn = !!s0 && !!rt.pressed[s0.id];
+        const cfg = proj.timerCfg ?? { fwdS: 4, pauseS: 1.5, revS: 4 };
+        const cur = revTimerRef.current;
+        if (!autoOn || rt.shortFault) {
+          if (cur.phase !== 'idle' || (rt.timerPhase && rt.timerPhase !== 'idle')) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => ({ ...r, timerPhase: 'idle' }));
+          }
+        } else if (cur.phase === 'idle') {
+          const next = { phase: 'tl-red' as TimerPhase, left: cfg.fwdS };
+          revTimerRef.current = next;
+          setRevTimerUi(next);
+          updateRuntime((r) => ({ ...r, timerPhase: 'tl-red' }));
+          addLog('info', `Traffic light started — RED (${cfg.fwdS} s).`);
+        } else {
+          let nextPhase = cur.phase;
+          let nextLeft = cur.left - dt;
+          let transitioned = false;
+          if (nextLeft <= 0) {
+            transitioned = true;
+            if (cur.phase === 'tl-red') { nextPhase = 'tl-red-amber'; nextLeft = cfg.pauseS; }
+            else if (cur.phase === 'tl-red-amber') { nextPhase = 'tl-green'; nextLeft = cfg.revS; }
+            else if (cur.phase === 'tl-green') { nextPhase = 'tl-amber'; nextLeft = cfg.pauseS; }
+            else { nextPhase = 'tl-red'; nextLeft = cfg.fwdS; }
+          }
+          revTimerRef.current = { phase: nextPhase, left: nextLeft };
+          if (transitioned) {
+            setRevTimerUi({ phase: nextPhase, left: nextLeft });
+            updateRuntime((r) => ({ ...r, timerPhase: nextPhase }));
+          } else {
+            setRevTimerUi((prev) => (prev.phase !== nextPhase || Math.abs(prev.left - nextLeft) >= 0.1 ? { phase: nextPhase, left: nextLeft } : prev));
+          }
+        }
+      } else if (proj.autoMode === 'timed-seq') {
+        const km1On = !!sol.coils.km1;
+        const cfg = proj.timerCfg ?? { fwdS: 4, pauseS: 0, revS: 0 };
+        const cur = revTimerRef.current;
+        if (!km1On || rt.shortFault) {
+          if (cur.phase !== 'idle' || (rt.timerPhase && rt.timerPhase !== 'idle')) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => ({ ...r, timerPhase: 'idle' }));
+          }
+        } else if (cur.phase === 'idle') {
+          const next = { phase: 'seq-1' as TimerPhase, left: cfg.fwdS };
+          revTimerRef.current = next;
+          setRevTimerUi(next);
+          updateRuntime((r) => ({ ...r, timerPhase: 'seq-1' }));
+          addLog('info', `Sequential timer started — M1 ON, M2 in ${cfg.fwdS} s.`);
+        } else if (cur.phase === 'seq-1') {
+          const nextLeft = cur.left - dt;
+          if (nextLeft <= 0) {
+            const next = { phase: 'seq-2' as TimerPhase, left: 0 };
+            revTimerRef.current = next;
+            setRevTimerUi(next);
+            updateRuntime((r) => ({ ...r, timerPhase: 'seq-2' }));
+            addLog('ok', 'Sequential timer — M2 started automatically.');
+          } else {
+            revTimerRef.current = { phase: 'seq-1', left: nextLeft };
+            setRevTimerUi((prev) => (prev.phase !== 'seq-1' || Math.abs(prev.left - nextLeft) >= 0.1 ? { phase: 'seq-1', left: nextLeft } : prev));
+          }
+        }
+      } else if (proj.autoMode === 'off-delay') {
+        const s1 = proj.components.find((c) => c.id === 'sb1' || c.id === 's1');
+        const stopNow = !!(s1 && rt.pressed[s1.id]);
+        const cfg = proj.timerCfg ?? { fwdS: 0, pauseS: 6, revS: 0 };
+        const cur = revTimerRef.current;
+        if (stopNow && (sol.coils.km1 || cur.phase === 'off-run')) {
+          const next = { phase: 'off-delay' as TimerPhase, left: cfg.pauseS };
+          revTimerRef.current = next;
+          setRevTimerUi(next);
+          updateRuntime((r) => ({ ...r, timerPhase: 'off-delay' }));
+          addLog('info', `Stop pressed — off-delay fan continues for ${cfg.pauseS} s.`);
+        } else if (cur.phase === 'off-delay') {
+          const nextLeft = cur.left - dt;
+          if (nextLeft <= 0 || rt.shortFault) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => ({ ...r, timerPhase: 'idle' }));
+            addLog('info', 'Off-delay complete — fan stopped.');
+          } else {
+            revTimerRef.current = { phase: 'off-delay', left: nextLeft };
+            setRevTimerUi((prev) => (prev.phase !== 'off-delay' || Math.abs(prev.left - nextLeft) >= 0.1 ? { phase: 'off-delay', left: nextLeft } : prev));
+          }
+        } else if (sol.coils.km1 && cur.phase !== 'off-run') {
+          revTimerRef.current = { phase: 'off-run', left: 0 };
+          setRevTimerUi({ phase: 'off-run', left: 0 });
+        } else if (!sol.coils.km1 && cur.phase === 'off-run') {
+          revTimerRef.current = { phase: 'idle', left: 0 };
+          setRevTimerUi({ phase: 'idle', left: 0 });
+        }
+      } else if (proj.autoMode === 'cyclic') {
+        const s0 = proj.components.find((c) => c.id === 's0');
+        const autoOn = !!s0 && !!rt.pressed[s0.id];
+        const cfg = proj.timerCfg ?? { fwdS: 4, pauseS: 2, revS: 0 };
+        const cur = revTimerRef.current;
+        if (!autoOn || rt.shortFault) {
+          if (cur.phase !== 'idle' || (rt.timerPhase && rt.timerPhase !== 'idle')) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => ({ ...r, timerPhase: 'idle' }));
+          }
+        } else if (cur.phase === 'idle') {
+          const next = { phase: 'cyc-run' as TimerPhase, left: cfg.fwdS };
+          revTimerRef.current = next;
+          setRevTimerUi(next);
+          updateRuntime((r) => ({ ...r, timerPhase: 'cyc-run' }));
+          addLog('info', `Cyclic timer started — RUN ${cfg.fwdS} s / PAUSE ${cfg.pauseS} s.`);
+        } else {
+          let nextPhase = cur.phase;
+          let nextLeft = cur.left - dt;
+          let transitioned = false;
+          if (nextLeft <= 0) {
+            transitioned = true;
+            if (cur.phase === 'cyc-run') { nextPhase = 'cyc-pause'; nextLeft = cfg.pauseS; }
+            else { nextPhase = 'cyc-run'; nextLeft = cfg.fwdS; }
+          }
+          revTimerRef.current = { phase: nextPhase, left: nextLeft };
+          if (transitioned) {
+            setRevTimerUi({ phase: nextPhase, left: nextLeft });
+            updateRuntime((r) => ({ ...r, timerPhase: nextPhase }));
+          } else {
+            setRevTimerUi((prev) => (prev.phase !== nextPhase || Math.abs(prev.left - nextLeft) >= 0.1 ? { phase: nextPhase, left: nextLeft } : prev));
+          }
+        }
+      } else if (proj.autoMode) {
+        const s0 = proj.components.find((c) => c.id === 's0' && c.kit === 'pushbutton' && c.variant === 'selector');
+        const s1 = proj.components.find((c) => c.id === 's1' && c.kit === 'pushbutton' && c.variant === 'stop');
+        const mcbOpen = proj.components.some((c) => c.kit === 'mcb' && rt.mcbOpen[c.id]);
+        const olTrip = proj.components.some((c) => c.kit === 'overload' && rt.overloadTripped[c.id]);
+        const fuseBlown = proj.components.some((c) => c.id === 'fu2' && rt.fusesBlown[c.id]);
+        const stopPressed = !!(s1 && rt.pressed[s1.id]);
+        const autoEnabled = !!s0 && !!rt.pressed[s0.id];
+        const cfg = proj.timerCfg ?? { fwdS: 5, pauseS: 2, revS: 5 };
+        const faulted = mcbOpen || olTrip || fuseBlown || stopPressed || rt.shortFault;
+
+        if (!autoEnabled || faulted) {
+          const cur = revTimerRef.current;
+          if (cur.phase !== 'idle' || (rt.timerPhase && rt.timerPhase !== 'idle')) {
+            revTimerRef.current = { phase: 'idle', left: 0 };
+            setRevTimerUi({ phase: 'idle', left: 0 });
+            updateRuntime((r) => {
+              const pressed = autoEnabled && faulted && s0 ? { ...r.pressed, [s0.id]: false } : r.pressed;
+              return { ...r, pressed, timerPhase: 'idle' };
+            });
+          } else if (autoEnabled && faulted && s0) {
+            updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [s0.id]: false }, timerPhase: 'idle' }));
+          }
+        } else {
+          const cur = revTimerRef.current;
+          if (cur.phase === 'idle') {
+            const next = { phase: 'fwd' as TimerPhase, left: cfg.fwdS };
+            revTimerRef.current = next;
+            setRevTimerUi(next);
+            updateRuntime((r) => ({ ...r, timerPhase: next.phase }));
+            addLog('info', `Auto timer started — FWD (${cfg.fwdS} s).`);
+          } else {
+            let nextPhase = cur.phase;
+            let nextLeft = cur.left - dt;
+            let transitioned = false;
+            if (nextLeft <= 0) {
+              transitioned = true;
+              if (cur.phase === 'fwd') {
+                nextPhase = 'pause-rev';
+                nextLeft = cfg.pauseS;
+                addLog('info', `Timer pause before REV (${cfg.pauseS} s) — both contactors open.`);
+              } else if (cur.phase === 'pause-rev') {
+                nextPhase = 'rev';
+                nextLeft = cfg.revS;
+                addLog('info', `Auto timer switched to REV (${cfg.revS} s).`);
+              } else if (cur.phase === 'rev') {
+                nextPhase = 'pause-fwd';
+                nextLeft = cfg.pauseS;
+                addLog('info', `Timer pause before FWD (${cfg.pauseS} s) — both contactors open.`);
+              } else {
+                nextPhase = 'fwd';
+                nextLeft = cfg.fwdS;
+                addLog('info', `Auto timer switched to FWD (${cfg.fwdS} s).`);
+              }
+            }
+            revTimerRef.current = { phase: nextPhase, left: nextLeft };
+            if (transitioned) {
+              setRevTimerUi({ phase: nextPhase, left: nextLeft });
+              updateRuntime((r) => ({ ...r, timerPhase: nextPhase }));
+            } else {
+              setRevTimerUi((prev) => (prev.phase !== nextPhase || Math.abs(prev.left - nextLeft) >= 0.08 ? { phase: nextPhase, left: nextLeft } : prev));
+            }
+          }
+        }
+      }
     }, 50);
     return () => window.clearInterval(timer);
   }, [addLog, updateRuntime]);
@@ -610,8 +961,9 @@ export function Workbench({
         const now = solved.motors[c.id];
         const before = prev.motors[c.id];
         if (now?.on && !before?.on) {
-          if (now.phases < 3) addLog('warn', `${shortName(c.label)} starts with phase loss: ${now.voltage.toFixed(0)} V · ${now.current.toFixed(1)} A · ${Math.round(now.rpm)} rpm.`);
-          else addLog('ok', `${shortName(c.label)} starts: ${now.voltage.toFixed(0)} V · ${now.current.toFixed(1)} A · ${Math.round(now.rpm)} rpm.`);
+          const dirTxt = now.dir < 0 ? 'REV' : 'FWD';
+          if (now.phases < 3) addLog('warn', `${shortName(c.label)} starts ${dirTxt} with phase loss: ${now.voltage.toFixed(0)} V · ${now.current.toFixed(1)} A · ${Math.round(now.rpm)} rpm.`);
+          else addLog('ok', `${shortName(c.label)} starts ${dirTxt}: ${now.voltage.toFixed(0)} V · ${now.current.toFixed(1)} A · ${Math.round(now.rpm)} rpm.`);
           playSound('ok');
         } else if (!now?.on && before?.on) {
           addLog('info', `${shortName(c.label)} stopped.`);
@@ -658,18 +1010,14 @@ export function Workbench({
     });
   }, [orientation]);
 
-  const setZoomTo = useCallback((value: number) => {
-    const dims = VIEW_DIMS[orientation];
-    setZoom((z) => {
-      const next = clamp(value, 0.2, 4.4);
-      const ratio = next / z;
-      setPan((p) => ({ x: dims.w / 2 - (dims.w / 2 - p.x) * ratio, y: dims.h / 2 - (dims.h / 2 - p.y) * ratio }));
-      return next;
-    });
-  }, [orientation]);
-
-  const fitFor = useCallback((proj: WBProject, orient: 'landscape' | 'portrait' = orientation) => {
+  const fitFor = useCallback((proj: WBProject, orient: 'landscape' | 'portrait' = orientation, targetView: ViewKey = viewRef.current) => {
     const dims = VIEW_DIMS[orient];
+    if (targetView === 'wiring') {
+      const z = clamp(Math.round(Math.min(dims.w / 1200, dims.h / 760) * 100) / 100, 0.2, 4.4);
+      setZoom(z);
+      setPan({ x: (dims.w - 1200 * z) / 2, y: (dims.h - 760 * z) / 2 });
+      return;
+    }
     if (proj.components.length === 0) {
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -686,7 +1034,7 @@ export function Workbench({
       minY = Math.min(minY, c.y - spec.h / 2);
       maxY = Math.max(maxY, c.y + spec.h / 2);
     }
-    if (view === 'schematic') {
+    if (targetView === 'schematic') {
       for (const c of proj.components) {
         for (const t of schTerms(proj, c)) {
           minX = Math.min(minX, t.x - 18);
@@ -702,23 +1050,50 @@ export function Workbench({
     const z = clamp(Math.round(Math.min(dims.w / bw, dims.h / bh) * 100) / 100, 0.2, 4.4);
     setZoom(z);
     setPan({ x: (dims.w - bw * z) / 2 - (minX - pad) * z, y: (dims.h - bh * z) / 2 - (minY - pad) * z });
-  }, [orientation, view]);
+  }, [orientation]);
 
   const resetView = () => {
-    fitFor(projectRef.current, orientation);
+    fitFor(projectRef.current, orientation, viewRef.current);
     notify('View fitted to circuit');
   };
 
   const changeOrientation = (next: 'landscape' | 'portrait') => {
     setOrientation(next);
-    fitFor(projectRef.current, next);
+    fitFor(projectRef.current, next, viewRef.current);
     playSound('click');
   };
 
   useEffect(() => {
-    if (boot.project.components.length > 0) fitFor(boot.project, 'landscape');
+    if (boot.project.components.length > 0) fitFor(boot.project, 'landscape', 'schematic');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (view === 'schematic' || view === 'wiring') {
+      fitFor(projectRef.current, orientation, view);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  useEffect(() => {
+    if (!selected && !selectedWire) setEditOpen(false);
+  }, [selected, selectedWire]);
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (navMenu) {
+      const el = document.querySelector('.wb-popover');
+      if (el) gsap.fromTo(el, { opacity: 0, y: -6, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.18, ease: 'power2.out', clearProps: 'transform,opacity' });
+    }
+  }, [navMenu]);
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (toolModal || editOpen) {
+      const el = document.querySelector('.wb-modal');
+      if (el) gsap.fromTo(el, { opacity: 0, y: 10, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.2, ease: 'power2.out', clearProps: 'transform,opacity' });
+    }
+  }, [toolModal, editOpen]);
 
   const handleWheel = (e: ReactWheelEvent) => {
     e.preventDefault();
@@ -730,6 +1105,8 @@ export function Workbench({
 
   const resetRuntimeOnly = useCallback((message: string) => {
     prevSolvedRef.current = null;
+    revTimerRef.current = { phase: 'idle', left: 0 };
+    setRevTimerUi({ phase: 'idle', left: 0 });
     updateRuntime(() => defaultRuntime());
     timersRef.current = {};
     warnRef.current = {};
@@ -806,6 +1183,8 @@ export function Workbench({
     prevSolvedRef.current = null;
     setProjectBoth(next);
     setSettingsBoth(DEFAULT_SETTINGS);
+    revTimerRef.current = { phase: 'idle', left: 0 };
+    setRevTimerUi({ phase: 'idle', left: 0 });
     updateRuntime(() => defaultRuntime());
     timersRef.current = {};
     warnRef.current = {};
@@ -830,6 +1209,7 @@ export function Workbench({
   const changeView = (v: ViewKey) => {
     setView(v);
     setWireStart(null);
+    setNavMenu(null);
     playSound('click');
   };
 
@@ -855,28 +1235,14 @@ export function Workbench({
     commit((p) => ({ ...p, template: 'custom', components: [...p.components, comp] }));
     setSelected(comp.id);
     setSelectedWire(null);
-    setSideTab('props');
     setWireStart(null);
     if (isInstrument(item.kit)) setInstrumentId(comp.id);
     setMode('edit');
+    setToolModal(null);
     addLog('wire', `Added ${item.title} as ${comp.label}.`);
     notify(`${item.title} added`);
     playSound('click');
     return comp;
-  };
-
-  const addInstrument = (itemKey: string) => {
-    const item = itemFor(itemKey);
-    const existing = projectRef.current.components.find((c) => c.kit === item.kit);
-    if (existing) {
-      setSelected(existing.id);
-      setSelectedWire(null);
-      setSideTab('props');
-      setInstrumentId(existing.id);
-      notify(`${item.title} panel opened`);
-      return;
-    }
-    addComponent(itemKey);
   };
 
   const changeCompVariant = (compId: string, variant: string, patch: WBComp['props']) => {
@@ -960,10 +1326,6 @@ export function Workbench({
     commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === wireId ? { ...w, color } : w)) }));
   };
 
-  const changeWireBend = (wireId: string, bend: number) => {
-    live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === wireId ? { ...w, bend } : w)) }));
-  };
-
   const changeSpeed = (value: number) => {
     setSimSpeed(value);
     simSpeedRef.current = value;
@@ -985,6 +1347,9 @@ export function Workbench({
     setWireStart(null);
     setSelected(null);
     setSelectedWire(null);
+    setEditOpen(false);
+    setNavMenu(null);
+    setToolModal(null);
     setProbePick(false);
     setHoverTerm(null);
   }, []);
@@ -1010,6 +1375,12 @@ export function Workbench({
         return;
       }
       if (e.key === 'Escape') {
+        if (editOpen || toolModal || navMenu) {
+          setEditOpen(false);
+          setToolModal(null);
+          setNavMenu(null);
+          return;
+        }
         cancelSelection();
         return;
       }
@@ -1023,8 +1394,30 @@ export function Workbench({
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [cancelSelection, deleteSelected, duplicateSelected, mode, redo, rotateSelected, rotateSelectedCCW, undo]);
+    const releaseHeld = () => {
+      const held = heldBtnRef.current;
+      if (!held) return;
+      const elapsed = performance.now() - held.downAt;
+      if (elapsed >= 160) {
+        heldBtnRef.current = null;
+        updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [held.id]: false } }));
+      } else if (!held.releaseTimer) {
+        held.releaseTimer = window.setTimeout(() => {
+          if (heldBtnRef.current?.id === held.id) heldBtnRef.current = null;
+          updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [held.id]: false } }));
+        }, 160 - elapsed);
+      }
+    };
+    window.addEventListener('pointerup', releaseHeld);
+    window.addEventListener('pointercancel', releaseHeld);
+    window.addEventListener('blur', releaseHeld);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerup', releaseHeld);
+      window.removeEventListener('pointercancel', releaseHeld);
+      window.removeEventListener('blur', releaseHeld);
+    };
+  }, [cancelSelection, deleteSelected, duplicateSelected, editOpen, mode, navMenu, redo, rotateSelected, rotateSelectedCCW, toolModal, undo, updateRuntime]);
 
   const handleCompPointerDown = (e: ReactPointerEvent, id: string) => {
     e.stopPropagation();
@@ -1032,22 +1425,31 @@ export function Workbench({
     if (!comp) return;
     setSelected(id);
     setSelectedWire(null);
-    setSideTab('props');
+    setNavMenu(null);
     if (isInstrument(comp.kit) && mode !== 'edit') {
       setInstrumentId(id);
       playSound('click');
       return;
     }
-    // Circuit buttons work in every mode: tap them on the schematic itself.
+    // Circuit buttons and switches work in every mode: tap them on the schematic itself.
     if (comp.kit === 'pushbutton') {
       ensureAudio();
       playSound('click');
-      if (comp.variant === 'estop') {
+      if (comp.variant === 'estop' || comp.variant === 'selector' || comp.variant === 'float-no' || comp.variant === 'float-nc') {
         const on = !runtimeRef.current.pressed[comp.id];
         updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [comp.id]: on } }));
-        addLog(on ? 'warn' : 'info', on ? `E-STOP ${shortName(comp.label)} pressed — NC contact opens and latches.` : `E-STOP ${shortName(comp.label)} released.`);
+        if (comp.variant === 'estop') addLog(on ? 'warn' : 'info', on ? `E-STOP ${shortName(comp.label)} pressed — NC contact opens and latches.` : `E-STOP ${shortName(comp.label)} released.`);
+        else if (comp.variant === 'selector') addLog('info', `Selector ${shortName(comp.label)} switched ${on ? 'ON (13–14 closed)' : 'OFF (13–14 open)'}.`);
+        else addLog('info', `Float ${shortName(comp.label)} toggled ${on ? 'active' : 'released'}.`);
       } else {
-        pressFor(comp.id, 260);
+        // True hold-to-jog / momentary push: stays pressed as long as held until pointerup/pointercancel.
+        if (heldBtnRef.current?.releaseTimer) window.clearTimeout(heldBtnRef.current.releaseTimer);
+        if (heldBtnRef.current && heldBtnRef.current.id !== comp.id) {
+          const prevId = heldBtnRef.current.id;
+          updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [prevId]: false } }));
+        }
+        heldBtnRef.current = { id: comp.id, downAt: performance.now() };
+        updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [comp.id]: true } }));
       }
     } else if (mode !== 'edit') {
       if (comp.kit === 'mcb') {
@@ -1066,7 +1468,7 @@ export function Workbench({
       }
     }
     if (mode === 'edit') {
-      if (e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       const w = clientToWorld(e.clientX, e.clientY);
       dragRef.current = { kind: 'comp', id, dx: comp.x - w.x, dy: comp.y - w.y, moved: false };
@@ -1138,15 +1540,8 @@ export function Workbench({
   const startWireDrag = (e: ReactPointerEvent, id: string) => {
     const wire = projectRef.current.wires.find((w) => w.id === id);
     if (!wire) return;
-    const a = termPosFor(projectRef.current, wire.from.comp, wire.from.term, viewRef.current);
-    const b = termPosFor(projectRef.current, wire.to.comp, wire.to.term, viewRef.current);
-    const bothVert = !!a && !!b && Math.abs(a.oy) >= Math.abs(a.ox) && Math.abs(b.oy) >= Math.abs(b.ox);
-    const alignedV = !!a && !!b && Math.abs(a.x - b.x) < 1;
-    const alignedH = !!a && !!b && Math.abs(a.y - b.y) < 1;
-    // Straight aligned wires bend sideways (dx); offset channels bend along their axis.
-    const vertical = alignedV ? false : alignedH ? true : bothVert;
     const w = clientToWorld(e.clientX, e.clientY);
-    dragRef.current = { kind: 'wire-bend', id, wx: w.x, wy: w.y, bend0: wire.bend ?? 0, vertical, armed: false };
+    dragRef.current = { kind: 'wire-bend', id, wx: w.x, wy: w.y, bendX0: wire.bendX ?? 0, bendY0: wire.bendY ?? 0, armed: false };
     historyArmed.current = false;
     try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* no capture */ }
   };
@@ -1158,7 +1553,7 @@ export function Workbench({
     setSelectedWire(id);
     setSelected(null);
     setWireStart(null);
-    setSideTab('props');
+    setNavMenu(null);
     startWireDrag(e, id);
     playSound('click');
   };
@@ -1169,7 +1564,6 @@ export function Workbench({
     setSelectedWire(id);
     setSelected(null);
     setWireStart(null);
-    setSideTab('props');
     startWireDrag(e, id);
     playSound('click');
   };
@@ -1180,7 +1574,6 @@ export function Workbench({
     setSelectedWire(id);
     setSelected(null);
     setWireStart(null);
-    setSideTab('props');
     setWireDrop(null);
     dragRef.current = { kind: 'wire-end', id, end };
     try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* no capture */ }
@@ -1192,6 +1585,7 @@ export function Workbench({
     setSelected(null);
     setSelectedWire(null);
     setHoverTerm(null);
+    setNavMenu(null);
     if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1244,8 +1638,9 @@ export function Workbench({
         historyArmed.current = true;
         drag.armed = true;
       }
-      const nextBend = clamp(Math.round(drag.bend0 + (drag.vertical ? dy : dx)), -360, 360);
-      live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === drag.id ? { ...w, bend: nextBend } : w)) }));
+      const nextX = clamp(Math.round((drag.bendX0 + dx) / 5) * 5, -360, 360);
+      const nextY = clamp(Math.round((drag.bendY0 + dy) / 5) * 5, -360, 360);
+      live((p) => ({ ...p, wires: p.wires.map((wr) => (wr.id === drag.id ? { ...wr, bendX: nextX, bendY: nextY } : wr)) }));
     } else if (drag.kind === 'wire-end') {
       const w = clientToWorld(e.clientX, e.clientY);
       const wire = projectRef.current.wires.find((x) => x.id === drag.id);
@@ -1365,7 +1760,7 @@ export function Workbench({
         if (!isValidProject(raw.project)) throw new Error('Not a Circuit Studio file');
         const next = sanitizeProject(raw.project);
         const nextSettings: WBSettings = {
-          supplyV: clamp(Number(raw.settings?.supplyV) || 415, 360, 450),
+          supplyV: clamp(Number(raw.settings?.supplyV) || 415, 110, 690),
           loadPct: clamp(Number(raw.settings?.loadPct) || 1, 0, 2.5),
         };
         pastRef.current = [];
@@ -1374,6 +1769,8 @@ export function Workbench({
         prevSolvedRef.current = null;
         setProjectBoth(next);
         setSettingsBoth(nextSettings);
+        revTimerRef.current = { phase: 'idle', left: 0 };
+        setRevTimerUi({ phase: 'idle', left: 0 });
         updateRuntime(() => defaultRuntime());
         timersRef.current = {};
         warnRef.current = {};
@@ -1435,9 +1832,6 @@ export function Workbench({
   const activeComp = selected ? project.components.find((c) => c.id === selected) ?? null : null;
   const activeWire = selectedWire ? project.wires.find((w) => w.id === selectedWire) ?? null : null;
   const compCount = project.components.length;
-  const motorList = Object.values(solved.motors);
-  const anyMotor = motorList.some((m) => m.on);
-  const totalCurrent = motorList.reduce((s, m) => s + (m.on ? m.current : 0), 0);
   const faultCount = (runtime.shortFault ? 1 : 0) + (runtime.overvoltage ? 1 : 0) + (runtime.phaseLoss ? 1 : 0)
     + Object.values(runtime.mcbOpen).filter(Boolean).length
     + Object.values(runtime.overloadTripped).filter(Boolean).length
@@ -1466,275 +1860,763 @@ export function Workbench({
   const isEditing = mode === 'edit';
   const selectedPorts = activeComp ? terminalDefs(activeComp) : [];
 
+  const autoAlign = () => {
+    commit((p) => autoAlignProject(p));
+    fitFor(projectRef.current, orientation);
+    notify('Snapped parts to 20 px grid');
+    playSound('click');
+  };
+
+  const toggleDrain = () => {
+    const next = !tankDrainRef.current;
+    tankDrainRef.current = next;
+    setTankDrain(next);
+    addLog('info', next ? 'Tank drain valve opened.' : 'Tank drain valve closed.');
+    playSound('click');
+  };
+
+  const tankS1 = project.components.find((c) => c.kit === 'pushbutton' && c.variant === 'selector');
+  const autoSelS0 = project.autoMode
+    ? project.components.find((c) => c.id === 's0' && c.kit === 'pushbutton' && c.variant === 'selector') ?? null
+    : null;
+  const viewLabel = view === 'schematic' ? 'Schematic' : view === 'wiring' ? 'Wiring' : '3D Panel';
+  const viewIcon = view === 'schematic' ? <CircuitBoard size={14} /> : view === 'wiring' ? <Cable size={14} /> : <Box size={14} />;
+
   return (
     <div ref={shellRef} className={`wb-shell ${isFs ? 'is-fs' : ''} ${view === 'ar' ? 'is-ar' : ''}`}>
+      <input ref={fileInputRef} type="file" accept=".json,application/json" className="wb-hidden-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) loadFile(f); e.target.value = ''; }} />
+
+      {/* Top Row 1: Back to Dashboard + Project Name + 3-Button Nav (View / Add / Tools) */}
       <header className="wb-head">
-        <div className="wb-head-title">
-          <span className="wb-logo"><PencilLine size={18} /></span>
-          <div className="min-w-0">
-            <span className="wb-kicker">CIRCUIT STUDIO</span>
-            <div className="wb-title-row">
-              <input
-                className="wb-project-name"
-                value={project.name}
-                onChange={(e) => renameProject(e.target.value)}
-                aria-label="Project name"
-                placeholder="Untitled circuit"
-                maxLength={48}
-              />
-              <span className={`wb-head-sub ${running ? 'run' : ''}`}><i />{running ? `Running · ${runClock}` : loadRequest.kind === 'example' ? 'Example circuit' : savedAt ? `Saved ${savedAt}` : 'Draft'}</span>
-            </div>
+        <div className="wb-head-left">
+          {onBack && (
+            <button type="button" className="wb-back-btn" onClick={onBack} title="Back to Dashboard" aria-label="Back to Dashboard">
+              <ArrowLeft size={16} />
+              <span>Back</span>
+            </button>
+          )}
+          <input
+            className="wb-project-name"
+            value={project.name}
+            onChange={(e) => renameProject(e.target.value)}
+            aria-label="Project name"
+            placeholder="Untitled circuit"
+            maxLength={48}
+          />
+          {running && <span className="wb-run-clock">{runClock}</span>}
+        </div>
+
+        <nav className="wb-nav3" aria-label="Editor navigation">
+          {/* Button 1: View Mode switcher (Schematic / Wiring / 3D) */}
+          <div className="wb-nav-drop">
+            <button
+              type="button"
+              className={`wb-nav-btn ${navMenu === 'view' ? 'active' : ''}`}
+              onClick={() => setNavMenu((m) => (m === 'view' ? null : 'view'))}
+              aria-expanded={navMenu === 'view'}
+              title="Switch diagram view"
+            >
+              {viewIcon}
+              <span>{viewLabel}</span>
+              <ChevronDown size={12} />
+            </button>
+            {navMenu === 'view' && (
+              <div className="wb-popover" role="menu">
+                <button type="button" role="menuitem" className={view === 'schematic' ? 'on' : ''} onClick={() => changeView('schematic')}>
+                  <CircuitBoard size={15} /> Schematic (IEC)
+                </button>
+                <button type="button" role="menuitem" className={view === 'wiring' ? 'on' : ''} onClick={() => changeView('wiring')}>
+                  <Cable size={15} /> Wiring (2D Panel)
+                </button>
+                <button type="button" role="menuitem" className={view === 'ar' ? 'on' : ''} onClick={() => changeView('ar')}>
+                  <Box size={15} /> 3D Panel
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-        <div className="wb-head-actions">
-          <button type="button" className="wb-head-btn primary" onClick={saveToProjects} title="Save to My Projects and sync"><Download size={15} /><span>Save project</span></button>
-          <button type="button" className="wb-head-btn" onClick={() => loadTemplate('blank')} title="New blank sheet"><BookOpen size={15} /><span>New blank</span></button>
-          {onOpenExamples && <button type="button" className="wb-head-btn wb-hide-sm" onClick={onOpenExamples} title="Load an example"><BookOpen size={15} /><span>Examples</span></button>}
-          {onOpenProjects && <button type="button" className="wb-head-btn wb-hide-sm" onClick={onOpenProjects} title="Open My Projects"><FolderOpen size={15} /><span>Projects</span></button>}
-          <button type="button" className="wb-head-btn wb-hide-sm" onClick={exportFile} title="Export project file (.voltlab.json)"><Download size={15} /><span>Export</span></button>
-          <button type="button" className="wb-head-btn wb-hide-sm" onClick={() => fileInputRef.current?.click()} title="Import project file"><Upload size={15} /><span>Import</span></button>
-          <input ref={fileInputRef} type="file" accept=".json,application/json" className="wb-hidden-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) loadFile(f); e.target.value = ''; }} />
-          <div className="wb-head-sep" />
-          <button type="button" className="wb-head-icon" onClick={undo} disabled={pastRef.current.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={16} /></button>
-          <button type="button" className="wb-head-icon" onClick={redo} disabled={futureRef.current.length === 0} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><Redo2 size={16} /></button>
-          <button type="button" className="wb-head-icon wb-hide-sm" onClick={toggleSound} title={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-label={soundOn ? 'Mute sounds' : 'Turn sounds on'} aria-pressed={soundOn}>{soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
-          <button type="button" className="wb-head-icon wb-hide-sm" onClick={() => void toggleFullscreen()} title="Fullscreen" aria-label="Fullscreen">{isFs ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
-          <button type="button" className={`wb-run-btn ${running ? 'running' : ''}`} onClick={() => changeMode(running ? 'edit' : 'run')} title={running ? 'Stop simulation' : 'Run simulation'}>
-            {running ? <><Square size={14} /> Stop</> : <><Play size={14} /> Run</>}
+
+          {/* Button 2: Add Components */}
+          <button
+            type="button"
+            className={`wb-nav-btn wb-nav-add ${toolModal === 'add' ? 'active' : ''}`}
+            onClick={() => { setNavMenu(null); setToolModal('add'); }}
+            title="Add components"
+          >
+            <Plus size={15} />
+            <span>Add</span>
           </button>
-        </div>
+
+          {/* Button 3: Tools & Diagnostics */}
+          <div className="wb-nav-drop">
+            <button
+              type="button"
+              className={`wb-nav-btn ${navMenu === 'tools' ? 'active' : ''}`}
+              onClick={() => setNavMenu((m) => (m === 'tools' ? null : 'tools'))}
+              aria-expanded={navMenu === 'tools'}
+              title="Tools, wire colour, DRC & faults"
+            >
+              <SlidersHorizontal size={14} />
+              <span>Tools</span>
+              {(drcErrors + faultCount > 0) && <i className="wb-nav-badge">{drcErrors + faultCount}</i>}
+              <ChevronDown size={12} />
+            </button>
+            {navMenu === 'tools' && (
+              <div className="wb-popover wb-popover-tools" role="menu">
+                {view !== 'ar' && (
+                  <div className="wb-pop-section">
+                    <span className="wb-kicker">WIRE COLOUR</span>
+                    <div className="wb-pop-swatches">
+                      {(Object.keys(WIRE_COLORS) as WireColorKey[]).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className={`wb-swatch ${wireColor === c ? 'on' : ''}`}
+                          style={{ background: WIRE_COLORS[c].stroke }}
+                          title={WIRE_COLORS[c].label}
+                          aria-label={`Wire colour ${WIRE_COLORS[c].label}`}
+                          onClick={() => { setWireColor(c); playSound('click'); }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="wb-pop-section">
+                  <span className="wb-kicker">DIAGNOSTICS</span>
+                  <button type="button" onClick={() => { setNavMenu(null); setToolModal('drc'); }}>
+                    <ShieldCheck size={14} /> DRC Check {(drcErrors + drcWarnings) > 0 && <b className="wb-pop-count">{drcErrors + drcWarnings}</b>}
+                  </button>
+                  <button type="button" onClick={() => { setNavMenu(null); setToolModal('faults'); }}>
+                    <Zap size={14} /> Fault Injection {faultCount > 0 && <b className="wb-pop-count bad">{faultCount}</b>}
+                  </button>
+                  <button type="button" onClick={() => { setNavMenu(null); setToolModal('log'); }}>
+                    <Gauge size={14} /> Event Log <b className="wb-pop-count">{logs.length}</b>
+                  </button>
+                </div>
+
+                <div className="wb-pop-section">
+                  <span className="wb-kicker">SHEET &amp; SIM</span>
+                  {view !== 'ar' && (
+                    <>
+                      <button type="button" onClick={() => setGridOn((v) => !v)}>
+                        <Grid3X3 size={14} /> Grid {gridOn ? 'ON' : 'OFF'}
+                      </button>
+                      <button type="button" onClick={() => { autoAlign(); setNavMenu(null); }}>
+                        <LayoutGrid size={14} /> Auto-Align Parts
+                      </button>
+                      <button type="button" onClick={() => { changeOrientation(orientation === 'landscape' ? 'portrait' : 'landscape'); setNavMenu(null); }}>
+                        {orientation === 'landscape' ? <Smartphone size={14} /> : <Monitor size={14} />} {orientation === 'landscape' ? 'Portrait Sheet' : 'Landscape Sheet'}
+                      </button>
+                    </>
+                  )}
+                  <div className="wb-pop-inline">
+                    <span>Speed</span>
+                    <select value={simSpeed} onChange={(e) => changeSpeed(Number(e.target.value))} aria-label="Simulation speed">
+                      <option value={0.25}>0.25×</option>
+                      <option value={0.5}>0.5×</option>
+                      <option value={1}>1×</option>
+                      <option value={2}>2×</option>
+                      <option value={4}>4×</option>
+                    </select>
+                  </div>
+                  <button type="button" onClick={toggleSound}>
+                    {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />} Sound {soundOn ? 'ON' : 'OFF'}
+                  </button>
+                  <button type="button" onClick={() => { resetAll(); setNavMenu(null); }}>
+                    <RotateCcw size={14} /> Reset Faults
+                  </button>
+                </div>
+
+                <div className="wb-pop-section">
+                  <span className="wb-kicker">FILE</span>
+                  <button type="button" onClick={() => { loadTemplate('blank'); setNavMenu(null); }}>
+                    <Plus size={14} /> New Blank Sheet
+                  </button>
+                  <button type="button" onClick={() => { exportFile(); setNavMenu(null); }}>
+                    <Download size={14} /> Export JSON
+                  </button>
+                  <button type="button" onClick={() => { setNavMenu(null); fileInputRef.current?.click(); }}>
+                    <Upload size={14} /> Import JSON
+                  </button>
+                  <button type="button" onClick={() => { setNavMenu(null); void toggleFullscreen(); }}>
+                    {isFs ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {isFs ? 'Exit Fullscreen' : 'Fullscreen'}
+                  </button>
+                  {onOpenExamples && (
+                    <button type="button" onClick={() => { setNavMenu(null); onOpenExamples(); }}>
+                      <BookOpen size={14} /> Examples
+                    </button>
+                  )}
+                  {onOpenProjects && (
+                    <button type="button" onClick={() => { setNavMenu(null); onOpenProjects(); }}>
+                      <FolderOpen size={14} /> My Projects
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </nav>
       </header>
+
+      {/* Top Row 2: Action Bar (Undo / Redo / Run / Save / Duplicate / Delete / Rotate / contextual Edit) */}
+      <div className="wb-actionbar" role="toolbar" aria-label="Circuit actions">
+        <button type="button" className="wb-act-btn" onClick={undo} disabled={pastRef.current.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo">
+          <Undo2 size={14} /><span>Undo</span>
+        </button>
+        <button type="button" className="wb-act-btn" onClick={redo} disabled={futureRef.current.length === 0} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+          <Redo2 size={14} /><span>Redo</span>
+        </button>
+        <button type="button" className={`wb-act-btn wb-act-run ${running ? 'running' : ''}`} onClick={() => changeMode(running ? 'edit' : 'run')} title={running ? 'Stop simulation' : 'Run simulation'}>
+          {running ? <><Square size={13} /><span>Stop</span></> : <><Play size={13} /><span>Run</span></>}
+        </button>
+        <button type="button" className="wb-act-btn" onClick={saveToProjects} title={savedAt ? `Saved ${savedAt}` : 'Save to My Projects'}>
+          <Save size={14} /><span>Save</span>
+        </button>
+        <button type="button" className="wb-act-btn" onClick={duplicateSelected} disabled={!activeComp} title="Duplicate (Ctrl+D)">
+          <Copy size={14} /><span>Duplicate</span>
+        </button>
+        <button type="button" className="wb-act-btn danger" onClick={deleteSelected} disabled={!activeComp && !activeWire} title="Delete selected">
+          <Trash2 size={14} /><span>Delete</span>
+        </button>
+        <button type="button" className="wb-act-btn" onClick={rotateSelected} disabled={!activeComp} title="Rotate 90° (R)">
+          <RotateCw size={14} /><span>Rotate</span>
+        </button>
+        {(activeComp || activeWire) && (
+          <button type="button" className="wb-act-btn wb-edit-btn" onClick={() => setEditOpen(true)} title="Edit electrical properties">
+            <Wrench size={14} /><span>Edit</span>
+          </button>
+        )}
+      </div>
 
       {toast && <div className="wb-toast" role="status">{toast}</div>}
 
-      <div className="wb-grid">
-        <aside className={`wb-library ${mobileLibOpen ? 'open' : ''}`} aria-label="Component library">
-          <button type="button" className="wb-lib-toggle" onClick={() => setMobileLibOpen((v) => !v)} aria-expanded={mobileLibOpen}>
-            <span><Box size={15} /> Component library</span>
-            <small>{mobileLibOpen ? 'Hide' : 'Show parts'}</small>
-          </button>
-          <div className="wb-lib-inner">
-            <div className="wb-panel-head">
-              <span className="wb-kicker">COMPONENTS · INSIDE THE EDITOR</span>
-              <b>Tap to add · drag onto the sheet</b>
-            </div>
-            <label className="wb-lib-search">
-              <Search size={13} />
-              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Search parts or instruments…" aria-label="Search parts" />
-              {libQuery && <button type="button" onClick={() => setLibQuery('')} aria-label="Clear search"><X size={12} /></button>}
-            </label>
-            <div className="wb-lib-cats" role="group" aria-label="Library category">
-              {LIBRARY.map((g) => (
-                <button key={g.key} type="button" className={libCat === g.key && !libQuery ? 'on' : ''} onClick={() => { setLibCat(g.key); setLibQuery(''); }}>{g.title.split(' ')[0]}</button>
-              ))}
-            </div>
-            <div className="wb-lib-list">
-              {libItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className="wb-lib-item"
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData('text/plain', item.key);
-                    e.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  onClick={() => addComponent(item.key)}
-                  title={`Add ${item.title} — ${item.sub}`}
-                >
-                  <i className={`wb-lib-glyph glyph-${item.kit}`} />
-                  <span><b>{item.title}</b><small>{item.sub}</small></span>
-                </button>
-              ))}
-            </div>
-            <p className="wb-lib-foot"><Grid3X3 size={12} /> 10 px snap grid · orthogonal wires · meters and scopes live in Instruments — add one, then wire its probe terminals.</p>
-          </div>
-        </aside>
-
-        <section className="wb-center" aria-label="Workbench canvas and instruments">
-          <div className="wb-toolbar">
-            <div className="wb-viewtabs" role="tablist" aria-label="Diagram view">
-              <button type="button" role="tab" aria-selected={view === 'schematic'} className={view === 'schematic' ? 'on' : ''} onClick={() => changeView('schematic')}><CircuitBoard size={14} /> Schematic</button>
-              <button type="button" role="tab" aria-selected={view === 'wiring'} className={view === 'wiring' ? 'on' : ''} onClick={() => changeView('wiring')}><Cable size={14} /> Wiring</button>
-              <button type="button" role="tab" aria-selected={view === 'ar'} className={view === 'ar' ? 'on' : ''} onClick={() => changeView('ar')}><Box size={14} /> 3D</button>
-            </div>
-            <div className="wb-tools">
-              {isEditing && (
-                <div className="wb-wire-colors" role="group" aria-label="New wire colour">
-                  {(Object.keys(WIRE_COLORS) as WireColorKey[]).map((c) => (
-                    <button key={c} type="button" className={`wb-swatch ${wireColor === c ? 'on' : ''}`} style={{ background: WIRE_COLORS[c].stroke }} title={`Wire: ${WIRE_COLORS[c].label}`} aria-label={`Wire colour ${WIRE_COLORS[c].label}`} aria-pressed={wireColor === c} onClick={() => { setWireColor(c); playSound('click'); }} />
-                  ))}
-                </div>
-              )}
-              <div className="wb-tool-group">
-                <button type="button" className={`wb-tool-btn ${gridOn ? 'on' : ''}`} onClick={() => setGridOn((v) => !v)} title="Show or hide grid" aria-pressed={gridOn}><Grid3X3 size={15} /></button>
-                <button type="button" className="wb-tool-btn" onClick={rotateSelectedCCW} disabled={!activeComp} title="Rotate selected part 90° left" aria-label="Rotate left"><RotateCcw size={15} /></button>
-                <button type="button" className="wb-tool-btn" onClick={rotateSelected} disabled={!activeComp} title="Rotate selected part 90° right (R)" aria-label="Rotate right"><RotateCw size={15} /></button>
-                <button type="button" className="wb-tool-btn" onClick={duplicateSelected} disabled={!activeComp} title="Duplicate selected part (Ctrl+D)" aria-label="Duplicate selected part"><Copy size={15} /></button>
-                <button type="button" className="wb-tool-btn danger" onClick={deleteSelected} disabled={!activeComp && !activeWire} title="Delete selected part or wire" aria-label="Delete selected"><Trash2 size={15} /></button>
-              </div>
-              <div className="wb-zoom-tools">
-                <button type="button" className="wb-tool-btn" onClick={() => zoomAt(0.9)} title="Zoom out" aria-label="Zoom out"><ZoomOut size={15} /></button>
-                <input type="range" className="wb-zoom-range" min={0.2} max={4.4} step={0.05} value={zoom} onChange={(e) => setZoomTo(Number(e.target.value))} aria-label="Zoom percent" />
-                <span>{Math.round(zoom * 100)}%</span>
-                <button type="button" className="wb-tool-btn" onClick={() => zoomAt(1.1)} title="Zoom in" aria-label="Zoom in"><ZoomIn size={15} /></button>
-                <button type="button" className="wb-tool-btn" onClick={resetView} title="Fit circuit to view" aria-label="Fit view"><Maximize2 size={14} /></button>
-              </div>
-              <div className="wb-tool-group wb-orient" role="group" aria-label="Orientation">
-                <button type="button" className={`wb-text-btn ${orientation === 'landscape' ? 'on' : ''}`} onClick={() => changeOrientation('landscape')} title="Landscape sheet"><Monitor size={14} /> Landscape</button>
-                <button type="button" className={`wb-text-btn ${orientation === 'portrait' ? 'on' : ''}`} onClick={() => changeOrientation('portrait')} title="Portrait sheet"><Smartphone size={14} /> Portrait</button>
-              </div>
-              <label className="wb-speed" title="Simulation speed">
-                <Gauge size={14} />
-                <span>Speed</span>
-                <select value={simSpeed} onChange={(e) => changeSpeed(Number(e.target.value))} aria-label="Simulation speed">
-                  <option value={0.25}>0.25×</option>
-                  <option value={0.5}>0.5×</option>
-                  <option value={1}>1×</option>
-                  <option value={2}>2×</option>
-                  <option value={4}>4×</option>
-                </select>
-              </label>
-              <div className="wb-tool-group wb-inst-add" role="group" aria-label="Quick add instruments">
-                <button type="button" className="wb-text-btn" onClick={() => addInstrument('dmm')} title="Add a multimeter part"><Gauge size={14} /> + DMM</button>
-                <button type="button" className="wb-text-btn" onClick={() => addInstrument('scope')} title="Add an oscilloscope part"><CircuitBoard size={14} /> + Scope</button>
-              </div>
-            </div>
-          </div>
-
-          <div className="wb-hintbar">
-            <span className="wb-hint-main">
+      {/* Full-screen working canvas */}
+      <main className={`wb-stage wb-stage-${view}`}>
+        {(probePick || probes.length === 1 || wireStart) && (
+          <div className="wb-float-prompt" role="status">
+            <span>
               {probePick || probes.length === 1
-                ? <><Camera size={13} /> Probe mode: tap two terminals with the RED and BLACK probes.</>
-                : wireStart
-                  ? <>Wire started at <b>{wireStart.term}</b> — tap a second terminal to finish, or press Esc to cancel.</>
-                  : <>Tap terminals to wire. Drag a wire or its round grip to bend it. Tap Start/Stop on the diagram to run. Press <kbd>R</kbd> to rotate, <kbd>Del</kbd> to delete.</>}
+                ? <><Camera size={13} /> Tap two terminals to measure.</>
+                : <>Wiring from <b>{wireStart?.term}</b> — tap target terminal or <kbd>Esc</kbd></>}
             </span>
-            <span className="wb-hint-side">{probePick && <button type="button" className="wb-mini-btn" onClick={() => setProbePick(false)}>Cancel probe</button>} Wheel / pinch zooms 20–440% · drag to pan</span>
+            {probePick && <button type="button" onClick={() => setProbePick(false)}>Cancel</button>}
+            {wireStart && <button type="button" onClick={() => setWireStart(null)}>Cancel</button>}
           </div>
+        )}
 
-          <div className={`wb-stage wb-stage-${view} ${orientation === 'portrait' ? 'wb-stage-portrait' : 'wb-stage-landscape'}`}>
-            {view === 'ar' && (
-              <>
-                <video ref={videoRef} className={`wb-ar-video ${cameraState === 'on' ? 'on' : ''}`} autoPlay muted playsInline aria-hidden="true" />
-                <div className="wb-ar-hud">
-                  <span className="wb-ar-chip"><i className={cameraState === 'on' ? 'on' : ''} />{cameraState === 'on' ? 'AR CAMERA LIVE · 3D PANEL OVERLAY' : cameraState === 'starting' ? 'OPENING CAMERA…' : cameraState === 'error' ? 'CAMERA UNAVAILABLE · 3D PREVIEW' : '3D PREVIEW · START AR CAMERA TO PLACE IN YOUR ROOM'}</span>
-                  {cameraState !== 'on' && cameraState !== 'starting' && (
-                    <button type="button" className="wb-ar-btn" onClick={() => void startCamera()}><Camera size={14} /> {cameraState === 'error' ? 'Retry camera' : 'Start AR camera'}</button>
-                  )}
-                  {cameraState === 'on' && <button type="button" className="wb-ar-btn" onClick={stopCamera}>Stop camera</button>}
-                </div>
-              </>
-            )}
-            <div
-              className={`wb-canvas-wrap ${view === 'ar' ? 'ar-tilt' : ''}`}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
-              onDrop={handleDrop}
-            >
-              <WorkbenchCanvas
-                project={project}
-                runtime={runtime}
-                solved={solved}
-                view={view}
-                editing={isEditing}
-                selected={selected}
-                selectedWire={selectedWire}
-                wireColor={wireColor}
-                wireStart={wireStart}
-                hoverWorld={hoverWorld}
-                hoverTerm={hoverTerm}
-                probes={probes}
-                gridOn={gridOn}
-                zoom={zoom}
-                pan={pan}
-                viewW={viewNow().w}
-                viewH={viewNow().h}
-                svgRef={svgRef}
-                onCompPointerDown={handleCompPointerDown}
-                onTermPointerDown={handleTermPointerDown}
-                onWirePointerDown={handleWirePointerDown}
-                onWireGripPointerDown={handleWireGripPointerDown}
-                onWireEndPointerDown={handleWireEndPointerDown}
-                onTermHover={setHoverTerm}
-                onBgPointerDown={handleBgPointerDown}
-                onBgPointerMove={handleBgPointerMove}
-                onBgPointerUp={handleBgPointerUp}
-                onWheel={handleWheel}
-                wireDropTerm={wireDrop}
-              />
-              {activeWire && (
-                <div className="wb-wirebar" role="status">
-                  <span><b>W{activeWire.number}</b> · Drag the wire or its round grip to bend it. Drag an end onto another terminal to move it.</span>
-                  <button type="button" className="wb-mini-btn" onClick={() => { commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bend: 0 } : w)) })); playSound('click'); }}>Straighten</button>
-                  <button type="button" className="wb-mini-btn danger" onClick={() => deleteWire(activeWire.id)}>Delete</button>
-                </div>
+        {view === 'ar' && (
+          <>
+            <video ref={videoRef} className={`wb-ar-video ${cameraState === 'on' ? 'on' : ''}`} autoPlay muted playsInline aria-hidden="true" />
+            <div className="wb-ar-hud">
+              {cameraState !== 'on' && cameraState !== 'starting' && (
+                <button type="button" className="wb-ar-btn" onClick={() => void startCamera()}><Camera size={13} /> {cameraState === 'error' ? 'Retry camera' : 'AR camera'}</button>
               )}
-              {compCount === 0 && (
-                <div className="wb-empty">
-                  <Box size={26} />
-                  <b>Blank sheet</b>
-                  <span>Add a supply first, then parts from the library below. Tap a part to place it. Tap two terminals to draw a wire.</span>
-                </div>
+              {cameraState === 'on' && <button type="button" className="wb-ar-btn" onClick={stopCamera}>Stop camera</button>}
+            </div>
+          </>
+        )}
+
+        <div
+          className="wb-canvas-wrap"
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
+          onDrop={handleDrop}
+        >
+          {view === 'ar' ? (
+            <Panel3D
+              project={project}
+              runtime={runtime}
+              solved={solved}
+              selected={selected}
+              tankLevel={tankLevel}
+              arCameraActive={cameraState === 'on'}
+              onSelectComp={(id) => { setSelected(id); setSelectedWire(null); }}
+              onToggleMcb={(id) => {
+                const open = !runtimeRef.current.mcbOpen[id];
+                updateRuntime((r) => ({ ...r, mcbOpen: { ...r.mcbOpen, [id]: open } }));
+                addLog(open ? 'warn' : 'ok', `MCB switched ${open ? 'OFF' : 'ON'}.`);
+                playSound(open ? 'trip' : 'ok');
+              }}
+              onPressButton={(id, down) => {
+                if (down) {
+                  if (heldBtnRef.current?.releaseTimer) window.clearTimeout(heldBtnRef.current.releaseTimer);
+                  heldBtnRef.current = { id, downAt: performance.now() };
+                  updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [id]: true } }));
+                  ensureAudio();
+                  playSound('click');
+                } else {
+                  const held = heldBtnRef.current;
+                  const elapsed = held && held.id === id ? performance.now() - held.downAt : 200;
+                  if (elapsed >= 160) {
+                    if (held?.id === id) heldBtnRef.current = null;
+                    updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [id]: false } }));
+                  } else {
+                    window.setTimeout(() => {
+                      if (heldBtnRef.current?.id === id) heldBtnRef.current = null;
+                      updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [id]: false } }));
+                    }, 160 - elapsed);
+                  }
+                }
+              }}
+              onToggleSwitch={(id) => {
+                const on = !runtimeRef.current.pressed[id];
+                updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [id]: on } }));
+                ensureAudio();
+                playSound('click');
+              }}
+              onResetOverload={(id) => {
+                if (runtimeRef.current.overloadTripped[id]) {
+                  updateRuntime((r) => ({ ...r, overloadTripped: { ...r.overloadTripped, [id]: false } }));
+                  addLog('ok', 'Overload relay reset.');
+                  playSound('click');
+                }
+              }}
+              onResetContactor={(id) => {
+                if (runtimeRef.current.contactorTripped[id]) {
+                  updateRuntime((r) => ({ ...r, contactorTripped: { ...r.contactorTripped, [id]: false } }));
+                  addLog('ok', 'Contactor reset.');
+                  playSound('click');
+                }
+              }}
+            />
+          ) : (
+            <WorkbenchCanvas
+              project={project}
+              runtime={runtime}
+              solved={solved}
+              view={view}
+              editing={isEditing}
+              selected={selected}
+              selectedWire={selectedWire}
+              wireColor={wireColor}
+              wireStart={wireStart}
+              hoverWorld={hoverWorld}
+              hoverTerm={hoverTerm}
+              probes={probes}
+              gridOn={gridOn}
+              zoom={zoom}
+              pan={pan}
+              viewW={viewNow().w}
+              viewH={viewNow().h}
+              svgRef={svgRef}
+              tankLevel={tankLevel}
+              tankDrain={tankDrain}
+              timerLeft={revTimerUi.left}
+              onCompPointerDown={handleCompPointerDown}
+              onTermPointerDown={handleTermPointerDown}
+              onWirePointerDown={handleWirePointerDown}
+              onWireGripPointerDown={handleWireGripPointerDown}
+              onWireEndPointerDown={handleWireEndPointerDown}
+              onTermHover={setHoverTerm}
+              onBgPointerDown={handleBgPointerDown}
+              onBgPointerMove={handleBgPointerMove}
+              onBgPointerUp={handleBgPointerUp}
+              onWheel={handleWheel}
+              wireDropTerm={wireDrop}
+            />
+          )}
+
+          {view !== 'ar' && compCount === 0 && (
+            <div className="wb-empty">
+              <Box size={26} />
+              <b>Blank sheet</b>
+              <span>Press Add in the top bar to place components.</span>
+            </div>
+          )}
+        </div>
+
+        {/* Floating corner Zoom controls for 2D views */}
+        {view !== 'ar' && (
+          <div className="wb-float-zoom" role="group" aria-label="Zoom controls">
+            <button type="button" onClick={() => zoomAt(0.88)} aria-label="Zoom out"><ZoomOut size={13} /></button>
+            <span>{Math.round(zoom * 100)}%</span>
+            <button type="button" onClick={() => zoomAt(1.14)} aria-label="Zoom in"><ZoomIn size={13} /></button>
+            <button type="button" onClick={resetView} aria-label="Fit view" title="Fit circuit"><Maximize2 size={12} /></button>
+          </div>
+        )}
+
+        {/* Compact floating Tank HUD when viewing water-tank circuit */}
+        {project.machine === 'tank' && tankS1 && (
+          <div className="wb-float-tank" role="group" aria-label="Tank level controls">
+            <button
+              type="button"
+              className={runtime.pressed[tankS1.id] ? 'on' : ''}
+              onClick={() => {
+                const on = !runtimeRef.current.pressed[tankS1.id];
+                updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [tankS1.id]: on } }));
+                ensureAudio();
+                playSound('click');
+                addLog('info', `S1 selector switched ${on ? 'ON' : 'OFF'}.`);
+              }}
+            >
+              S1 {runtime.pressed[tankS1.id] ? 'ON' : 'OFF'}
+            </button>
+            <button type="button" className={tankDrain ? 'drain' : ''} onClick={toggleDrain}>
+              <Droplets size={12} /> {tankDrain ? 'Drain ON' : 'Drain'}
+            </button>
+            <span className="wb-float-lvl">{Math.round(tankLevel)}%</span>
+          </div>
+        )}
+
+        {/* Compact floating Timer HUDs with inline editable seconds */}
+        {project.autoMode === 'star-delta' && (() => {
+          const ph = revTimerUi.phase;
+          const kt1 = project.components.find((c) => c.id === 'kt1' || c.props.role === 'timer');
+          const setS = kt1?.props.delayS ?? project.timerCfg?.fwdS ?? 5;
+          const phaseClass = ph === 'star' ? 'star' : ph === 'sd-pause' ? 'pause' : ph === 'delta' ? 'delta' : 'idle';
+          const phaseLabel = ph === 'star'
+            ? `STAR ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+            : ph === 'sd-pause'
+              ? `PAUSE ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+              : ph === 'delta'
+                ? 'DELTA RUN'
+                : 'READY';
+          const nudge = (d: number) => {
+            const v = clamp(Math.round((setS + d) * 2) / 2, 0.5, 60);
+            commit((p) => ({
+              ...p,
+              timerCfg: { ...(p.timerCfg ?? { fwdS: 5, pauseS: 0.4, revS: 0 }), fwdS: v },
+              components: p.components.map((c) => (c.props.role === 'timer' ? { ...c, tag: `${v}s TON`, props: { ...c.props, delayS: v } } : c)),
+            }));
+          };
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Star-Delta timer controls">
+              <span className="wb-float-lvl">-KT1</span>
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              <button type="button" onClick={() => nudge(-1)} aria-label="Decrease timer">−</button>
+              <span className="wb-float-lvl">{setS}s</span>
+              <button type="button" onClick={() => nudge(1)} aria-label="Increase timer">+</button>
+            </div>
+          );
+        })()}
+        {project.autoMode === 'star-delta-manual' && (() => {
+          const ph = revTimerUi.phase;
+          const phaseClass = ph === 'star' ? 'star' : ph === 'sd-pause' ? 'pause' : ph === 'delta' ? 'delta' : 'idle';
+          const phaseLabel = ph === 'star'
+            ? 'STAR · PRESS -S3'
+            : ph === 'sd-pause'
+              ? 'SWITCHING...'
+              : ph === 'delta'
+                ? 'DELTA RUN'
+                : 'READY';
+          const s1 = project.components.find((c) => c.id === 's1');
+          const s2 = project.components.find((c) => c.id === 's2');
+          const s3 = project.components.find((c) => c.id === 's3');
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Manual Star-Delta controls">
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              {s2 && (
+                <button type="button" className={ph === 'star' ? 'on' : ''} onClick={() => { ensureAudio(); playSound('click'); pressFor(s2.id, 220); }}>
+                  -S2 STAR
+                </button>
+              )}
+              {s3 && (
+                <button type="button" className={ph === 'delta' ? 'drain' : ''} onClick={() => { ensureAudio(); playSound('click'); pressFor(s3.id, 220); }}>
+                  -S3 DELTA
+                </button>
+              )}
+              {s1 && (
+                <button type="button" onClick={() => { ensureAudio(); playSound('click'); pressFor(s1.id, 220); }}>
+                  -S1 STOP
+                </button>
               )}
             </div>
+          );
+        })()}
+        {(project.autoMode === 'traffic' || project.autoMode === 'cyclic') && autoSelS0 && (() => {
+          const autoOn = !!runtime.pressed[autoSelS0.id];
+          const ph = revTimerUi.phase;
+          const isTraffic = project.autoMode === 'traffic';
+          const setS = project.timerCfg?.fwdS ?? 4;
+          const phaseClass = ph === 'tl-red' ? 'stop-red'
+            : ph === 'tl-red-amber' || ph === 'tl-amber' ? 'rev'
+              : ph === 'tl-green' || ph === 'cyc-run' ? 'fwd'
+                : ph === 'cyc-pause' ? 'pause'
+                  : 'idle';
+          const phaseLabel = isTraffic
+            ? (ph === 'tl-red' ? `RED ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+              : ph === 'tl-red-amber' ? `RED+AMB ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+                : ph === 'tl-green' ? `GREEN ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+                  : ph === 'tl-amber' ? `AMBER ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+                    : 'OFF')
+            : (ph === 'cyc-run' ? `RUN ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+              : ph === 'cyc-pause' ? `PAUSE ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+                : 'IDLE');
+          const nudge = (d: number) => {
+            const v = clamp(Math.round(setS + d), 1, 60);
+            commit((p) => ({
+              ...p,
+              timerCfg: { ...(p.timerCfg ?? { fwdS: 4, pauseS: 2, revS: 4 }), fwdS: v, ...(isTraffic ? { revS: v } : {}) },
+            }));
+          };
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Auto sequence controls">
+              <button
+                type="button"
+                className={autoOn ? 'on' : ''}
+                onClick={() => {
+                  const on = !runtimeRef.current.pressed[autoSelS0.id];
+                  if (!on) {
+                    revTimerRef.current = { phase: 'idle', left: 0 };
+                    setRevTimerUi({ phase: 'idle', left: 0 });
+                  }
+                  updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [autoSelS0.id]: on }, timerPhase: on ? r.timerPhase : 'idle' }));
+                  ensureAudio();
+                  playSound('click');
+                }}
+              >
+                {autoOn ? 'AUTO ON' : 'AUTO OFF'}
+              </button>
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              <button type="button" onClick={() => nudge(-1)} aria-label="Decrease cycle time">−</button>
+              <span className="wb-float-lvl">{setS}s</span>
+              <button type="button" onClick={() => nudge(1)} aria-label="Increase cycle time">+</button>
+            </div>
+          );
+        })()}
+        {project.autoMode === 'timed-seq' && (() => {
+          const ph = revTimerUi.phase;
+          const setS = project.timerCfg?.fwdS ?? 4;
+          const phaseClass = ph === 'seq-2' ? 'fwd' : ph === 'seq-1' ? 'star' : 'idle';
+          const phaseLabel = ph === 'seq-1'
+            ? `M1 ON · M2 in ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+            : ph === 'seq-2'
+              ? 'M1 + M2 RUN'
+              : 'READY';
+          const nudge = (d: number) => {
+            const v = clamp(Math.round(setS + d), 1, 60);
+            commit((p) => ({ ...p, timerCfg: { ...(p.timerCfg ?? { fwdS: 4, pauseS: 0, revS: 0 }), fwdS: v } }));
+          };
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Timed sequence controls">
+              <span className="wb-float-lvl">SEQ</span>
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              <button type="button" onClick={() => nudge(-1)} aria-label="Decrease delay">−</button>
+              <span className="wb-float-lvl">{setS}s</span>
+              <button type="button" onClick={() => nudge(1)} aria-label="Increase delay">+</button>
+            </div>
+          );
+        })()}
+        {project.autoMode === 'off-delay' && (() => {
+          const ph = revTimerUi.phase;
+          const setS = project.timerCfg?.pauseS ?? 6;
+          const phaseClass = ph === 'off-delay' ? 'pause' : ph === 'off-run' ? 'fwd' : 'idle';
+          const phaseLabel = ph === 'off-delay'
+            ? `OFF IN ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+            : ph === 'off-run'
+              ? 'FAN RUN'
+              : 'STOPPED';
+          const nudge = (d: number) => {
+            const v = clamp(Math.round(setS + d), 1, 60);
+            commit((p) => ({ ...p, timerCfg: { ...(p.timerCfg ?? { fwdS: 0, pauseS: 6, revS: 0 }), pauseS: v } }));
+          };
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Off-delay timer controls">
+              <span className="wb-float-lvl">TOF</span>
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              <button type="button" onClick={() => nudge(-1)} aria-label="Decrease run-on">−</button>
+              <span className="wb-float-lvl">{setS}s</span>
+              <button type="button" onClick={() => nudge(1)} aria-label="Increase run-on">+</button>
+            </div>
+          );
+        })()}
+        {(project.autoMode === 'rev-auto' || project.autoMode === 'rev-auto-manual') && autoSelS0 && (() => {
+          const isAutoMan = project.autoMode === 'rev-auto-manual';
+          const autoOn = !!runtime.pressed[autoSelS0.id];
+          const ph = revTimerUi.phase;
+          const phaseClass = ph === 'fwd' ? 'fwd' : ph === 'rev' ? 'rev' : ph === 'pause-rev' || ph === 'pause-fwd' ? 'pause' : 'idle';
+          const phaseLabel = ph === 'fwd'
+            ? `FWD ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+            : ph === 'rev'
+              ? `REV ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+              : ph === 'pause-rev' || ph === 'pause-fwd'
+                ? `PAUSE ${Math.max(0, revTimerUi.left).toFixed(1)}s`
+                : isAutoMan && !autoOn
+                  ? 'MAN'
+                  : 'IDLE';
+          return (
+            <div className="wb-float-tank" role="group" aria-label="Auto reversing timer controls">
+              <button
+                type="button"
+                className={autoOn ? 'on' : ''}
+                onClick={() => {
+                  const on = !runtimeRef.current.pressed[autoSelS0.id];
+                  if (!on) {
+                    revTimerRef.current = { phase: 'idle', left: 0 };
+                    setRevTimerUi({ phase: 'idle', left: 0 });
+                  }
+                  updateRuntime((r) => ({
+                    ...r,
+                    pressed: { ...r.pressed, [autoSelS0.id]: on },
+                    timerPhase: on ? r.timerPhase : 'idle',
+                  }));
+                  ensureAudio();
+                  playSound('click');
+                  addLog('info', isAutoMan ? `S0 switched to ${on ? 'AUTO timer' : 'MANUAL'} mode.` : `S0 auto timer switched ${on ? 'ON' : 'OFF'}.`);
+                }}
+              >
+                {isAutoMan ? (autoOn ? 'AUTO' : 'MAN') : `AUTO ${autoOn ? 'ON' : 'OFF'}`}
+              </button>
+              <span className={`wb-float-timer-phase ${phaseClass}`}>{phaseLabel}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const v = clamp((project.timerCfg?.fwdS ?? 5) - 1, 1, 60);
+                  commit((p) => ({ ...p, timerCfg: { ...(p.timerCfg ?? { fwdS: 5, pauseS: 2, revS: 5 }), fwdS: v, revS: v } }));
+                }}
+                aria-label="Decrease phase time"
+              >−</button>
+              <span className="wb-float-lvl">{project.timerCfg?.fwdS ?? 5}s</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const v = clamp((project.timerCfg?.fwdS ?? 5) + 1, 1, 60);
+                  commit((p) => ({ ...p, timerCfg: { ...(p.timerCfg ?? { fwdS: 5, pauseS: 2, revS: 5 }), fwdS: v, revS: v } }));
+                }}
+                aria-label="Increase phase time"
+              >+</button>
+            </div>
+          );
+        })()}
+        {project.machine === 'crane' && project.components.some((c) => c.id === 'sq1') && (
+          <div className="wb-float-tank" role="group" aria-label="Crane limit switches">
+            <span className="wb-float-lvl">LIMITS</span>
+            <button
+              type="button"
+              className={runtime.pressed.sq2 ? 'drain' : ''}
+              onClick={() => {
+                const on = !runtimeRef.current.pressed.sq2;
+                updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, sq2: on } }));
+                playSound('click');
+                addLog(on ? 'warn' : 'info', `Limit switch -SQ2 (REV) ${on ? 'TRIPPED (open)' : 'released (closed)'}.`);
+              }}
+            >-SQ2 {runtime.pressed.sq2 ? 'OPEN' : 'NC'}</button>
+            <button
+              type="button"
+              className={runtime.pressed.sq1 ? 'drain' : ''}
+              onClick={() => {
+                const on = !runtimeRef.current.pressed.sq1;
+                updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, sq1: on } }));
+                playSound('click');
+                addLog(on ? 'warn' : 'info', `Limit switch -SQ1 (FWD) ${on ? 'TRIPPED (open)' : 'released (closed)'}.`);
+              }}
+            >-SQ1 {runtime.pressed.sq1 ? 'OPEN' : 'NC'}</button>
           </div>
-        </section>
+        )}
+      </main>
 
-        <aside className="wb-side" aria-label="Inspector, faults and event log">
-          <div className="wb-side-tabs" role="tablist" aria-label="Inspector panels">
-            <button type="button" role="tab" aria-selected={sideTab === 'props'} className={sideTab === 'props' ? 'on' : ''} onClick={() => setSideTab('props')}>Properties</button>
-            <button type="button" role="tab" aria-selected={sideTab === 'drc'} className={sideTab === 'drc' ? 'on' : ''} onClick={() => setSideTab('drc')}>DRC{drcErrors + drcWarnings > 0 ? <i>{drcErrors + drcWarnings}</i> : null}</button>
-            <button type="button" role="tab" aria-selected={sideTab === 'faults'} className={sideTab === 'faults' ? 'on' : ''} onClick={() => setSideTab('faults')}>Faults{faultCount > 0 ? <i>{faultCount}</i> : null}</button>
-            <button type="button" role="tab" aria-selected={sideTab === 'log'} className={sideTab === 'log' ? 'on' : ''} onClick={() => setSideTab('log')}>Log<span>{logs.length}</span></button>
-          </div>
-          <div className="wb-side-body">
-            {sideTab === 'props' && (
-              activeComp ? (
+      {/* Edit Properties Popup Modal with full numerical freedom */}
+      {editOpen && (activeComp || activeWire) && (
+        <div className="wb-modal-backdrop" onClick={() => setEditOpen(false)}>
+          <div className="wb-modal" role="dialog" aria-modal="true" aria-label="Edit properties" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-modal-head">
+              <div>
+                <span className="wb-kicker">{activeComp ? `${activeComp.kit.toUpperCase()} · ${activeComp.id.toUpperCase()}` : `WIRE · W${activeWire?.number}`}</span>
+                <h2>{activeComp ? activeComp.label : `${wireName(project, activeWire!.from)} → ${wireName(project, activeWire!.to)}`}</h2>
+              </div>
+              <button type="button" className="wb-modal-close" onClick={() => setEditOpen(false)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="wb-modal-body">
+              {activeComp ? (
                 <div className="wb-props">
-                  <div className="wb-prop-head">
-                    <span className="wb-kicker">{activeComp.kit.toUpperCase()} · {activeComp.id.toUpperCase()}</span>
-                    <h2>{activeComp.label}</h2>
-                  </div>
-
-                  <label className="wb-field"><span>Name tag</span><input type="text" value={activeComp.label} maxLength={26} disabled={false} onChange={(e) => renameComp(activeComp.id, e.target.value)} /></label>
+                  <label className="wb-field">
+                    <span>Name tag</span>
+                    <input type="text" value={activeComp.label} maxLength={26} onChange={(e) => renameComp(activeComp.id, e.target.value)} />
+                  </label>
 
                   {activeComp.kit === 'contactor' && (
                     <>
-                      <label className="wb-field"><span>Frame & auxiliary contacts</span>
-                        <select value={activeComp.variant} disabled={false} onChange={(e) => { const o = CONTACTOR_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { ratedA: o.ratedA, aux: o.aux }); }}>
+                      <label className="wb-field">
+                        <span>Frame &amp; auxiliary contacts</span>
+                        <select value={activeComp.variant} onChange={(e) => { const o = CONTACTOR_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { ratedA: o.ratedA, aux: o.aux }); }}>
                           {CONTACTOR_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
                       </label>
-                      <div className="wb-spec-grid">
-                        <div><span>Frame current</span><b>{activeComp.props.ratedA ?? 12} A AC-3</b></div>
-                        <div><span>Coil</span><b>A1–A2 · {activeComp.props.coilV ?? 230} V~</b></div>
-                        <div><span>Main contacts</span><b>3 NO · 1–2 / 3–4 / 5–6</b></div>
-                        <div><span>Aux contacts</span><b>{activeComp.props.aux === 'none' ? 'none' : activeComp.props.aux === '1NO' ? '13–14 NO' : activeComp.props.aux === '1NO1NC' ? '13–14 NO · 21–22 NC' : '2 NO · 2 NC'}</b></div>
-                        <div><span>Coil resistance</span><b>≈ 178 Ω</b></div>
-                        <div><span>State</span><b className={solved.coils[activeComp.id] ? 'ok' : ''}>{runtime.contactorTripped[activeComp.id] ? 'TRIPPED' : solved.coils[activeComp.id] ? 'ENERGISED' : 'OPEN'}</b></div>
+                      <div className="wb-num-row">
+                        <label className="wb-field">
+                          <span>Rated current (A)</span>
+                          <input type="number" min={1} max={630} step={0.5} value={activeComp.props.ratedA ?? 12} onChange={(e) => liveProps(activeComp.id, { ratedA: Math.max(0.1, Number(e.target.value) || 0.1) })} />
+                        </label>
+                        <label className="wb-field">
+                          <span>Coil voltage (V~)</span>
+                          <input type="number" min={12} max={690} step={1} value={activeComp.props.coilV ?? 230} onChange={(e) => liveProps(activeComp.id, { coilV: Math.max(12, Number(e.target.value) || 12) })} />
+                        </label>
                       </div>
+                      {activeComp.props.role === 'timer' && (
+                        <div className="wb-num-row">
+                          <label className="wb-field">
+                            <span>Delay / Run time (s)</span>
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={300}
+                              step={0.5}
+                              value={activeComp.props.delayS ?? project.timerCfg?.fwdS ?? 5}
+                              onChange={(e) => {
+                                const v = clamp(Number(e.target.value) || 0.5, 0.5, 300);
+                                live((p) => ({
+                                  ...p,
+                                  timerCfg: { ...(p.timerCfg ?? { fwdS: 5, pauseS: 0.4, revS: 0 }), fwdS: v },
+                                  components: p.components.map((c) => (c.id === activeComp.id ? { ...c, tag: `${v}s TON`, props: { ...c.props, delayS: v } } : c)),
+                                }));
+                              }}
+                            />
+                          </label>
+                          <label className="wb-field">
+                            <span>Changeover pause (s)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={30}
+                              step={0.1}
+                              value={project.timerCfg?.pauseS ?? 0.4}
+                              onChange={(e) => {
+                                const v = clamp(Number(e.target.value) || 0, 0, 30);
+                                live((p) => ({
+                                  ...p,
+                                  timerCfg: { ...(p.timerCfg ?? { fwdS: 5, pauseS: 0.4, revS: 0 }), pauseS: v },
+                                }));
+                              }}
+                            />
+                          </label>
+                        </div>
+                      )}
                       <div className="wb-live-grid">
-                        <div><span>A1–A2 voltage</span><b>{coilVoltage(solved, activeComp)} V</b></div>
-                        <div><span>Holding current</span><b>{solved.coils[activeComp.id] ? '42 mA' : '0 mA'}</b></div>
+                        <div><span>A1–A2 live</span><b>{coilVoltage(solved, activeComp)} V</b></div>
+                        <div><span>State</span><b className={runtime.contactorTripped[activeComp.id] ? 'bad' : solved.coils[activeComp.id] ? 'ok' : ''}>{runtime.contactorTripped[activeComp.id] ? 'TRIPPED' : solved.coils[activeComp.id] ? 'ENERGISED' : 'OPEN'}</b></div>
                       </div>
+                      {runtime.contactorTripped[activeComp.id] && (
+                        <button type="button" className="wb-btn primary-wide" onClick={() => updateRuntime((r) => ({ ...r, contactorTripped: { ...r.contactorTripped, [activeComp.id]: false } }))}>Reset contactor</button>
+                      )}
                     </>
                   )}
 
                   {activeComp.kit === 'mcb' && (
                     <>
-                      <label className="wb-field"><span>Rated current (C curve)</span>
-                        <select value={String(activeComp.props.ratedA ?? 16)} disabled={false} onChange={(e) => { const a = Number(e.target.value); changeCompVariant(activeComp.id, `C${a}`, { ratedA: a }); }}>
+                      <label className="wb-field">
+                        <span>Standard C-curve preset</span>
+                        <select value={String(activeComp.props.ratedA ?? 16)} onChange={(e) => { const a = Number(e.target.value); changeCompVariant(activeComp.id, `C${a}`, { ratedA: a }); }}>
                           {MCB_RATINGS.map((a) => <option key={a} value={a}>C{a} · {a} A · 3-pole</option>)}
                         </select>
                       </label>
-                      <div className="wb-spec-grid">
-                        <div><span>Poles</span><b>3P · 1–2 / 3–4 / 5–6</b></div>
-                        <div><span>Rated voltage</span><b>400/415 V~</b></div>
+                      <label className="wb-field">
+                        <span>Rated current (A)</span>
+                        <input type="number" min={1} max={250} step={0.5} value={activeComp.props.ratedA ?? 16} onChange={(e) => liveProps(activeComp.id, { ratedA: Math.max(0.5, Number(e.target.value) || 0.5) })} />
+                      </label>
+                      <div className="wb-live-grid">
                         <div><span>Breaking capacity</span><b>6 kA · IEC 60898</b></div>
-                        <div><span>Thermal magnetic</span><b>C curve · 5–10 × In</b></div>
-                        <div><span>State</span><b className={runtime.mcbOpen[activeComp.id] ? 'bad' : 'ok'}>{runtime.mcbOpen[activeComp.id] ? 'OFF / TRIPPED' : 'ON / CLOSED'}</b></div>
-                        <div><span>Contact resistance</span><b>≈ 0.02 Ω</b></div>
+                        <div><span>State</span><b className={runtime.mcbOpen[activeComp.id] ? 'bad' : 'ok'}>{runtime.mcbOpen[activeComp.id] ? 'OFF / OPEN' : 'ON / CLOSED'}</b></div>
                       </div>
+                      <button
+                        type="button"
+                        className="wb-btn primary-wide"
+                        onClick={() => {
+                          const open = !runtimeRef.current.mcbOpen[activeComp.id];
+                          updateRuntime((r) => ({ ...r, mcbOpen: { ...r.mcbOpen, [activeComp.id]: open } }));
+                          playSound(open ? 'trip' : 'ok');
+                        }}
+                      >
+                        {runtime.mcbOpen[activeComp.id] ? 'Switch MCB ON' : 'Switch MCB OFF'}
+                      </button>
                     </>
                   )}
 
@@ -1744,80 +2626,70 @@ export function Workbench({
                     const set = activeComp.props.overloadSet ?? max;
                     return (
                       <>
-                        <label className="wb-field"><span>Thermal range</span>
-                          <select value={activeComp.variant} disabled={false} onChange={(e) => { const o = OL_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { overloadMin: o.min, overloadMax: o.max, overloadSet: o.max }); }}>
+                        <label className="wb-field">
+                          <span>Preset range</span>
+                          <select value={activeComp.variant} onChange={(e) => { const o = OL_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { overloadMin: o.min, overloadMax: o.max, overloadSet: o.max }); }}>
                             {OL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                           </select>
                         </label>
-                        <label className="wb-field range"><span>Current dial <b>{set.toFixed(1)} A</b></span>
-                          <input type="range" min={min} max={max} step={0.1} value={set} disabled={false} onChange={(e) => liveProps(activeComp.id, { overloadSet: Number(e.target.value) })} aria-label="Overload current setting" />
-                          <small>{min.toFixed(1)} A … {max.toFixed(1)} A · trips after 1.6 s above the dial</small>
-                        </label>
-                        <div className="wb-spec-grid">
-                          <div><span>Poles</span><b>3P thermal · 1–2 / 3–4 / 5–6</b></div>
-                          <div><span>Auxiliary</span><b>95–96 NC · 97–98 NO</b></div>
-                          <div><span>State</span><b className={runtime.overloadTripped[activeComp.id] ? 'bad' : 'ok'}>{runtime.overloadTripped[activeComp.id] ? 'TRIPPED · 95–96 OPEN' : 'HEALTHY · 95–96 CLOSED'}</b></div>
-                          <div><span>Differential</span><b>Class 10A · phase loss protection</b></div>
+                        <div className="wb-num-row">
+                          <label className="wb-field">
+                            <span>Range min (A)</span>
+                            <input type="number" min={0.1} max={500} step={0.1} value={min} onChange={(e) => liveProps(activeComp.id, { overloadMin: Math.max(0.1, Number(e.target.value) || 0.1) })} />
+                          </label>
+                          <label className="wb-field">
+                            <span>Range max (A)</span>
+                            <input type="number" min={0.1} max={630} step={0.1} value={max} onChange={(e) => liveProps(activeComp.id, { overloadMax: Math.max(min, Number(e.target.value) || min) })} />
+                          </label>
                         </div>
+                        <label className="wb-field">
+                          <span>Trip current setting (A)</span>
+                          <input type="number" min={0.1} max={630} step={0.1} value={set} onChange={(e) => liveProps(activeComp.id, { overloadSet: Math.max(0.1, Number(e.target.value) || 0.1) })} />
+                        </label>
+                        <label className="wb-field range">
+                          <span>Dial position <b>{set.toFixed(1)} A</b></span>
+                          <input type="range" min={min} max={Math.max(min + 0.1, max)} step={0.1} value={clamp(set, min, Math.max(min + 0.1, max))} onChange={(e) => liveProps(activeComp.id, { overloadSet: Number(e.target.value) })} />
+                        </label>
+                        <div className="wb-live-grid">
+                          <div><span>Aux contacts</span><b>95–96 NC · 97–98 NO</b></div>
+                          <div><span>State</span><b className={runtime.overloadTripped[activeComp.id] ? 'bad' : 'ok'}>{runtime.overloadTripped[activeComp.id] ? 'TRIPPED' : 'HEALTHY'}</b></div>
+                        </div>
+                        {runtime.overloadTripped[activeComp.id] && (
+                          <button type="button" className="wb-btn primary-wide" onClick={() => updateRuntime((r) => ({ ...r, overloadTripped: { ...r.overloadTripped, [activeComp.id]: false } }))}>Reset overload</button>
+                        )}
                       </>
                     );
                   })()}
-
-                  {activeComp.kit === 'pushbutton' && (
-                    <>
-                      <label className="wb-field"><span>Contact block</span>
-                        <select value={activeComp.variant} disabled={false} onChange={(e) => changeCompVariant(activeComp.id, e.target.value, {})}>
-                          {PB_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                      </label>
-                      <div className="wb-spec-grid">
-                        <div><span>Contact terminals</span><b>{activeComp.variant === 'start' ? '3–4 · NO' : '1–2 · NC'}</b></div>
-                        <div><span>Operation</span><b>{activeComp.variant === 'estop' ? 'Latching · twist / RESET' : 'Momentary spring return'}</b></div>
-                        <div><span>Rated insulation</span><b>400 V · 10 A AC-15</b></div>
-                        <div><span>State</span><b className={runtime.pressed[activeComp.id] ? 'warn' : ''}>{runtime.pressed[activeComp.id] ? (activeComp.variant === 'start' ? 'PRESSED · CLOSED' : 'PRESSED · OPEN') : activeComp.variant === 'start' ? 'OPEN' : 'CLOSED'}</b></div>
-                      </div>
-                    </>
-                  )}
-
-                  {activeComp.kit === 'lamp' && (
-                    <>
-                      <label className="wb-field"><span>Lens colour & meaning</span>
-                        <select value={activeComp.variant} disabled={false} onChange={(e) => changeCompVariant(activeComp.id, e.target.value, {})}>
-                          {LAMP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                      </label>
-                      <div className="wb-spec-grid">
-                        <div><span>Rated voltage</span><b>230 V~ · {activeComp.props.coilV ?? 230} V coil</b></div>
-                        <div><span>Power</span><b>20 W · ≈ 87 mA</b></div>
-                        <div><span>Resistance</span><b>≈ 1.2 kΩ (warm)</b></div>
-                        <div><span>State</span><b className={solved.lamps[activeComp.id] ? 'ok' : ''}>{solved.lamps[activeComp.id] ? 'LIT' : 'OFF'}</b></div>
-                      </div>
-                      <p className="wb-prop-note">Colour psychology: green = run / healthy, red = stop / danger, amber = warning / ready, blue = information.</p>
-                    </>
-                  )}
 
                   {activeComp.kit === 'motor' && (() => {
                     const m = solved.motors[activeComp.id];
                     return (
                       <>
-                        <label className="wb-field"><span>Motor rating</span>
-                          <select value={activeComp.variant} disabled={false} onChange={(e) => { const o = MOTOR_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { kw: o.kw, fla: o.fla, ratedA: o.ratedA }); }}>
+                        <label className="wb-field">
+                          <span>Standard motor preset</span>
+                          <select value={activeComp.variant} onChange={(e) => { const o = MOTOR_OPTIONS.find((x) => x.value === e.target.value); if (o) changeCompVariant(activeComp.id, o.value, { kw: o.kw, fla: o.fla, ratedA: o.ratedA }); }}>
                             {MOTOR_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label} · 415 V</option>)}
                           </select>
                         </label>
-                        <div className="wb-spec-grid">
-                          <div><span>Rated voltage</span><b>415 V~ · 3 phases</b></div>
-                          <div><span>Rated power</span><b>{activeComp.props.kw ?? 3} kW</b></div>
-                          <div><span>Full-load current</span><b>{activeComp.props.fla ?? 6.8} A</b></div>
-                          <div><span>Rated speed</span><b>1440 rpm · 4-pole</b></div>
-                          <div><span>Power factor</span><b>0.86 · η 86%</b></div>
-                          <div><span>Winding resistance</span><b>≈ 14.5 Ω per phase</b></div>
+                        <div className="wb-num-row">
+                          <label className="wb-field">
+                            <span>Power (kW)</span>
+                            <input type="number" min={0.1} max={500} step={0.1} value={activeComp.props.kw ?? 3} onChange={(e) => liveProps(activeComp.id, { kw: Math.max(0.1, Number(e.target.value) || 0.1) })} />
+                          </label>
+                          <label className="wb-field">
+                            <span>Full-load current (A)</span>
+                            <input type="number" min={0.1} max={1000} step={0.1} value={activeComp.props.fla ?? 6.8} onChange={(e) => { const v = Math.max(0.1, Number(e.target.value) || 0.1); liveProps(activeComp.id, { fla: v, ratedA: v }); }} />
+                          </label>
                         </div>
+                        <label className="wb-field">
+                          <span>Shaft load (%)</span>
+                          <input type="number" min={0} max={250} step={5} value={Math.round(settings.loadPct * 100)} onChange={(e) => setSettingsBoth({ ...settings, loadPct: clamp((Number(e.target.value) || 0) / 100, 0, 2.5) })} />
+                        </label>
                         <div className="wb-live-grid">
                           <div><span>Voltage U–V</span><b>{m?.on ? `${m.voltage.toFixed(0)} V` : '0 V'}</b></div>
-                          <div><span>Line current</span><b>{m?.on ? `${m.current.toFixed(2)} A` : '0.00 A'}</b></div>
-                          <div><span>Shaft speed</span><b>{m?.on ? `${Math.round(m.rpm)} rpm` : '0 rpm'}</b></div>
-                          <div><span>Slip</span><b>{m?.on ? `${(((1500 - m.rpm) / 1500) * 100).toFixed(1)} %` : '—'}</b></div>
+                          <div><span>Current</span><b>{m?.on ? `${m.current.toFixed(2)} A` : '0.00 A'}</b></div>
+                          <div><span>Speed</span><b>{m?.on ? `${Math.round(m.rpm)} rpm` : '0 rpm'}</b></div>
+                          <div><span>Slip</span><b>{m?.on ? `${(((1500 - m.rpm) / 1500) * 100).toFixed(1)}%` : '—'}</b></div>
                         </div>
                       </>
                     );
@@ -1825,210 +2697,356 @@ export function Workbench({
 
                   {activeComp.kit === 'fuse' && (
                     <>
-                      <label className="wb-field"><span>Fuse rating (gG)</span>
-                        <select value={String(activeComp.props.ratedA ?? 2)} disabled={false} onChange={(e) => { const a = Number(e.target.value); changeCompVariant(activeComp.id, `${a}A`, { ratedA: a }); }}>
-                          {FUSE_OPTIONS.map((a) => <option key={a} value={a}>{a} A · 500 V~ · 10 × 38 mm</option>)}
+                      <label className="wb-field">
+                        <span>Standard gG rating</span>
+                        <select value={String(activeComp.props.ratedA ?? 2)} onChange={(e) => { const a = Number(e.target.value); changeCompVariant(activeComp.id, `${a}A`, { ratedA: a }); }}>
+                          {FUSE_OPTIONS.map((a) => <option key={a} value={a}>{a} A · 500 V~</option>)}
                         </select>
                       </label>
-                      <div className="wb-spec-grid">
-                        <div><span>Rated current</span><b>{activeComp.props.ratedA ?? 2} A gG</b></div>
-                        <div><span>Breaking capacity</span><b>100 kA</b></div>
-                        <div><span>Voltage drop</span><b>&lt; 0.2 V at rated current</b></div>
-                        <div><span>State</span><b className={runtime.fusesBlown[activeComp.id] ? 'bad' : 'ok'}>{runtime.fusesBlown[activeComp.id] ? 'BLOWN · OPEN' : 'HEALTHY'}</b></div>
+                      <label className="wb-field">
+                        <span>Fuse current rating (A)</span>
+                        <input type="number" min={0.1} max={400} step={0.5} value={activeComp.props.ratedA ?? 2} onChange={(e) => liveProps(activeComp.id, { ratedA: Math.max(0.1, Number(e.target.value) || 0.1) })} />
+                      </label>
+                      <button
+                        type="button"
+                        className="wb-btn primary-wide"
+                        onClick={() => updateRuntime((r) => ({ ...r, fusesBlown: { ...r.fusesBlown, [activeComp.id]: !r.fusesBlown[activeComp.id] } }))}
+                      >
+                        {runtime.fusesBlown[activeComp.id] ? 'Replace fuse (restore)' : 'Simulate blown fuse'}
+                      </button>
+                    </>
+                  )}
+
+                  {activeComp.kit === 'pushbutton' && (
+                    <>
+                      <label className="wb-field">
+                        <span>Contact block</span>
+                        <select value={activeComp.variant} onChange={(e) => changeCompVariant(activeComp.id, e.target.value, {})}>
+                          {PB_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </label>
+                      <div className="wb-live-grid">
+                        <div><span>Terminals</span><b>{activeComp.variant === 'start' ? '3–4 NO' : activeComp.variant === 'selector' || activeComp.variant === 'float-no' ? '13–14 NO' : activeComp.variant === 'float-nc' ? '11–12 NC' : '1–2 NC'}</b></div>
+                        <div><span>State</span><b>{runtime.pressed[activeComp.id] ? 'ACTUATED' : 'NORMAL'}</b></div>
+                      </div>
+                      <button
+                        type="button"
+                        className="wb-btn primary-wide"
+                        onClick={() => {
+                          if (activeComp.variant === 'start' || activeComp.variant === 'stop') {
+                            pressFor(activeComp.id, 300);
+                          } else {
+                            updateRuntime((r) => ({ ...r, pressed: { ...r.pressed, [activeComp.id]: !r.pressed[activeComp.id] } }));
+                          }
+                          playSound('click');
+                        }}
+                      >
+                        {activeComp.variant === 'start' || activeComp.variant === 'stop' ? 'Pulse button' : runtime.pressed[activeComp.id] ? 'Release switch' : 'Actuate switch'}
+                      </button>
+                    </>
+                  )}
+
+                  {activeComp.kit === 'lamp' && (
+                    <>
+                      <label className="wb-field">
+                        <span>Lens colour</span>
+                        <select value={activeComp.variant} onChange={(e) => changeCompVariant(activeComp.id, e.target.value, {})}>
+                          {LAMP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </label>
+                      <label className="wb-field">
+                        <span>Rated voltage (V~)</span>
+                        <input type="number" min={12} max={480} step={1} value={activeComp.props.coilV ?? 230} onChange={(e) => liveProps(activeComp.id, { coilV: Math.max(12, Number(e.target.value) || 12) })} />
+                      </label>
+                      <div className="wb-live-grid">
+                        <div><span>Status</span><b className={solved.lamps[activeComp.id] ? 'ok' : ''}>{solved.lamps[activeComp.id] ? 'LIT' : 'OFF'}</b></div>
+                        <div><span>Terminals</span><b>X1 – X2</b></div>
                       </div>
                     </>
                   )}
 
                   {activeComp.kit === 'supply' && (
                     <>
-                      <div className="wb-spec-grid">
-                        <div><span>Line voltage</span><b>{settings.supplyV} V~ · 50 Hz</b></div>
-                        <div><span>Phase voltage</span><b>{(settings.supplyV / Math.sqrt(3)).toFixed(0)} V~ (L–N)</b></div>
-                        <div><span>Configuration</span><b>3P + N + PE · TN-S</b></div>
-                        <div><span>Live line voltage</span><b className={runtime.overvoltage ? 'bad' : ''}>{solved.lineV.toFixed(0)} V{runtime.overvoltage ? ' · SURGE' : ''}</b></div>
+                      <div className="wb-num-row">
+                        <label className="wb-field">
+                          <span>Supply voltage (V~)</span>
+                          <input type="number" min={110} max={690} step={1} value={settings.supplyV} onChange={(e) => setSettingsBoth({ ...settings, supplyV: clamp(Number(e.target.value) || 415, 110, 690) })} />
+                        </label>
+                        <label className="wb-field">
+                          <span>Load factor (%)</span>
+                          <input type="number" min={0} max={250} step={5} value={Math.round(settings.loadPct * 100)} onChange={(e) => setSettingsBoth({ ...settings, loadPct: clamp((Number(e.target.value) || 0) / 100, 0, 2.5) })} />
+                        </label>
                       </div>
-                      <p className="wb-prop-note">Use the Supply voltage slider under the operator bar to change the source continuously. Overvoltage fault injection adds +15%.</p>
+                      <label className="wb-field range">
+                        <span>Supply slider <b>{settings.supplyV} V</b></span>
+                        <input type="range" min={110} max={690} step={1} value={settings.supplyV} onChange={(e) => setSettingsBoth({ ...settings, supplyV: Number(e.target.value) })} />
+                      </label>
+                      <div className="wb-live-grid">
+                        <div><span>Line voltage</span><b className={runtime.overvoltage ? 'bad' : ''}>{solved.lineV.toFixed(0)} V</b></div>
+                        <div><span>Phase voltage</span><b>{(solved.lineV / Math.sqrt(3)).toFixed(0)} V</b></div>
+                      </div>
                     </>
+                  )}
+
+                  {isInstrument(activeComp.kit) && (
+                    <button type="button" className="wb-btn primary-wide" onClick={() => { setEditOpen(false); setInstrumentId(activeComp.id); }}>
+                      <Gauge size={14} /> Open instrument panel
+                    </button>
                   )}
 
                   <div className="wb-term-list">
                     <span className="wb-kicker">TERMINALS · {selectedPorts.length}</span>
                     <div>{selectedPorts.map((t) => <code key={t.term} className={terminalVoltageClass(solved, activeComp.id, t.term)}>{t.label}</code>)}</div>
                   </div>
-
-                  {isInstrument(activeComp.kit) && (
-                    <button type="button" className="wb-btn primary-wide" onClick={() => setInstrumentId(activeComp.id)}><Gauge size={14} /> Open instrument panel</button>
-                  )}
-                  <div className="wb-prop-actions">
-                    <button type="button" className="wb-btn" onClick={rotateSelected} disabled={false}><RotateCw size={14} /> Rotate 90°</button>
-                    <button type="button" className="wb-btn" onClick={duplicateSelected} disabled={false}><Copy size={14} /> Duplicate</button>
-                    <button type="button" className="wb-btn danger" onClick={deleteSelected} disabled={false}><Trash2 size={14} /> Delete</button>
-                  </div>
-                  {!isEditing && <p className="wb-prop-note">Switch to <b>Edit</b> to change properties or wiring. Run and View keep connections safe.</p>}
                 </div>
               ) : activeWire ? (
                 <div className="wb-props">
-                  <div className="wb-prop-head">
-                    <span className="wb-kicker">WIRE · W{activeWire.number}</span>
-                    <h2>{wireName(project, activeWire.from)} → {wireName(project, activeWire.to)}</h2>
+                  <div className="wb-field">
+                    <span>Conductor colour</span>
+                    <div className="wb-pop-swatches">
+                      {(Object.keys(WIRE_COLORS) as WireColorKey[]).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className={`wb-swatch ${activeWire.color === c ? 'on' : ''}`}
+                          style={{ background: WIRE_COLORS[c].stroke }}
+                          title={WIRE_COLORS[c].label}
+                          onClick={() => changeWireColor(activeWire.id, c)}
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <label className="wb-field"><span>Conductor colour</span>
-                    <select value={activeWire.color} disabled={false} onChange={(e) => changeWireColor(activeWire.id, e.target.value as WireColorKey)}>
-                      {(Object.keys(WIRE_COLORS) as WireColorKey[]).map((c) => <option key={c} value={c}>{WIRE_COLORS[c].label}</option>)}
+                  <div className="wb-num-row">
+                    <label className="wb-field">
+                      <span>Wire ferrule label</span>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        placeholder={`W${activeWire.number}`}
+                        value={activeWire.label ?? ''}
+                        onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, label: e.target.value } : w)) }))}
+                      />
+                    </label>
+                    <label className="wb-field">
+                      <span>Cross-section (mm²)</span>
+                      <select
+                        value={String(activeWire.sizeMm2 ?? (activeWire.color === 'brown' || activeWire.color === 'black' || activeWire.color === 'grey' ? 2.5 : 1.5))}
+                        onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, sizeMm2: Number(e.target.value) } : w)) }))}
+                      >
+                        {[0.75, 1, 1.5, 2.5, 4, 6, 10].map((s) => <option key={s} value={s}>{s} mm²</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="wb-field">
+                    <span>Routing alignment</span>
+                    <select
+                      value={activeWire.route ?? 'auto'}
+                      onChange={(e) => commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, route: e.target.value as 'auto' | 'hv' | 'vh' } : w)) }))}
+                    >
+                      <option value="auto">Auto (panel ducts / orthogonal)</option>
+                      <option value="hv">Horizontal → Vertical</option>
+                      <option value="vh">Vertical → Horizontal</option>
                     </select>
                   </label>
-                  <label className="wb-field range"><span>Route bend <b>{activeWire.bend ?? 0} px</b></span>
-                    <input type="range" min={-160} max={160} step={10} value={activeWire.bend ?? 0} onChange={(e) => changeWireBend(activeWire.id, Number(e.target.value))} aria-label="Wire route bend" />
-                    <small>Move the wire channel to keep it clear of other wires and parts.</small>
+                  <div className="wb-num-row">
+                    <label className="wb-field">
+                      <span>Offset X (px)</span>
+                      <input
+                        type="number"
+                        min={-360}
+                        max={360}
+                        step={5}
+                        value={activeWire.bendX ?? 0}
+                        onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bendX: clamp(Number(e.target.value) || 0, -360, 360) } : w)) }))}
+                      />
+                    </label>
+                    <label className="wb-field">
+                      <span>Offset Y (px)</span>
+                      <input
+                        type="number"
+                        min={-360}
+                        max={360}
+                        step={5}
+                        value={activeWire.bendY ?? 0}
+                        onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bendY: clamp(Number(e.target.value) || 0, -360, 360) } : w)) }))}
+                      />
+                    </label>
+                  </div>
+                  <label className="wb-field range">
+                    <span>Horizontal shift X <b>{activeWire.bendX ?? 0} px</b></span>
+                    <input type="range" min={-200} max={200} step={5} value={clamp(activeWire.bendX ?? 0, -200, 200)} onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bendX: Number(e.target.value) } : w)) }))} />
                   </label>
-                  <div className="wb-spec-grid">
+                  <label className="wb-field range">
+                    <span>Vertical shift Y <b>{activeWire.bendY ?? 0} px</b></span>
+                    <input type="range" min={-200} max={200} step={5} value={clamp(activeWire.bendY ?? 0, -200, 200)} onChange={(e) => live((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bendY: Number(e.target.value) } : w)) }))} />
+                  </label>
+                  <div className="wb-live-grid">
                     <div><span>From</span><b>{wireName(project, activeWire.from)}</b></div>
                     <div><span>To</span><b>{wireName(project, activeWire.to)}</b></div>
-                    <div><span>Voltage to neutral</span><b>{netVoltageText(project, solved, activeWire.from)}</b></div>
-                    <div><span>Wire size</span><b>1.5 mm² (control) / 2.5 mm² (power)</b></div>
+                    <div><span>Potential</span><b>{netVoltageText(project, solved, activeWire.from)}</b></div>
+                    <div><span>Size</span><b>{activeWire.sizeMm2 ?? (activeWire.color === 'brown' || activeWire.color === 'black' || activeWire.color === 'grey' ? 2.5 : 1.5)} mm²</b></div>
                   </div>
                   <div className="wb-prop-actions">
-                    <button type="button" className="wb-btn danger" onClick={() => deleteWire(activeWire.id)} disabled={false}><Trash2 size={14} /> Delete wire</button>
+                    <button type="button" className="wb-btn" onClick={() => { commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, from: w.to, to: w.from } : w)) })); }}>Swap ends</button>
+                    <button type="button" className="wb-btn" onClick={() => { commit((p) => ({ ...p, wires: p.wires.map((w) => (w.id === activeWire.id ? { ...w, bend: 0, bendX: 0, bendY: 0, route: 'auto' } : w)) })); }}>Straighten</button>
+                    <button type="button" className="wb-btn danger" onClick={() => { deleteWire(activeWire.id); setEditOpen(false); }}><Trash2 size={14} /> Delete</button>
                   </div>
                 </div>
-              ) : (
-                <div className="wb-props">
-                  <div className="wb-prop-head">
-                    <span className="wb-kicker">INSPECTOR</span>
-                    <h2>Select a part or wire</h2>
-                  </div>
-                  <p className="wb-prop-note">Tap any component to see its electrical properties: rated current, coil voltage, resistance, state and live readings.</p>
-                  <div className="wb-spec-grid">
-                    <div><span>Parts on sheet</span><b>{compCount}</b></div>
-                    <div><span>Wires</span><b>{project.wires.length}</b></div>
-                    <div><span>Line voltage</span><b>{solved.lineV.toFixed(0)} V</b></div>
-                    <div><span>Running load</span><b>{anyMotor ? fmtAmp(totalCurrent) : '0.00 A'}</b></div>
-                  </div>
-                  <div className="wb-quickhelp">
-                    <b>Quick keys</b>
-                    <span><kbd>R</kbd> rotate part</span>
-                    <span><kbd>Del</kbd> delete selection</span>
-                    <span><kbd>Ctrl</kbd> + <kbd>Z</kbd> undo</span>
-                    <span><kbd>Esc</kbd> cancel wire / probe</span>
-                  </div>
-                  <div className="wb-psych">
-                    <b>Colour psychology</b>
-                    <p><i style={{ background: '#c27a3d' }} />Brown L1, <i style={{ background: '#525c6b' }} />black L2, <i style={{ background: '#9aa6b5' }} />grey L3, <i style={{ background: '#3b82f6' }} />blue N and <i style={{ background: '#3fbf62' }} />green/yellow PE. Red is reserved for control and danger.</p>
-                  </div>
-                </div>
-              )
-            )}
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
 
-            {sideTab === 'drc' && (
-              <div className="wb-drc">
-                <div className="wb-panel-head">
-                  <span className="wb-kicker">DESIGN RULE CHECK · IEC 60204</span>
-                  <b>{drcErrors === 0 && drcWarnings === 0 ? 'Design looks clean' : `${drcErrors} error${drcErrors === 1 ? '' : 's'} · ${drcWarnings} warning${drcWarnings === 1 ? '' : 's'}`}</b>
-                </div>
-                <div className={`wb-drc-summary ${drcErrors > 0 ? 'bad' : drcWarnings > 0 ? 'warn' : 'ok'}`}>
-                  <ShieldCheck size={15} />
-                  <span>{drcErrors > 0 ? 'Fix errors before you energise the panel.' : drcWarnings > 0 ? 'No blocking errors. Review the warnings.' : 'Every checked rule passed for this circuit.'}</span>
-                </div>
-                {drcIssues.length > 0 && (
-                  <div className="wb-drc-list">
-                    {drcIssues.map((issue) => (
-                      <button
-                        key={issue.id}
-                        type="button"
-                        className={`wb-drc-row ${issue.severity}`}
-                        onClick={() => { if (issue.compId) { setSelected(issue.compId); setSelectedWire(null); setSideTab('props'); } }}
-                      >
-                        <span className="wb-drc-tag">{issue.rule}</span>
-                        <span className="wb-drc-msg">{issue.message}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="wb-trip-rules">
-                  <b>Checked rules</b>
-                  <span>Short-circuit protection and MCB presence</span>
-                  <span>Overload range, dial setting and motor FLA</span>
-                  <span>Contactor AC-3 rating and coil voltage</span>
-                  <span>Protective earth, seal-in 13–14 and wire numbers</span>
-                  <span>Start / stop presence and live short-circuit state</span>
-                </div>
+      {/* Add Components Popup Modal (triggered from 3-button nav "Add") */}
+      {toolModal === 'add' && (
+        <div className="wb-modal-backdrop" onClick={() => setToolModal(null)}>
+          <div className="wb-modal wb-modal-wide" role="dialog" aria-modal="true" aria-label="Add components" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-modal-head">
+              <div>
+                <span className="wb-kicker">IEC 60617 LIBRARY</span>
+                <h2>Add component</h2>
               </div>
-            )}
-
-            {sideTab === 'faults' && (
-              <div className="wb-faults">
-                <div className="wb-panel-head">
-                  <span className="wb-kicker">FAULT INJECTION</span>
-                  <b>Make a mistake on purpose</b>
-                </div>
-                <p className="wb-prop-note">Inject a fault, watch the protection react, then read the event log. Real circuits must be de-energised before repair.</p>
-                <div className="wb-fault-btns">
-                  <button type="button" className="wb-fault-btn overload" onClick={() => injectFault('overload')} disabled={!hasOverload}>
-                    <span><b>Thermal overload trip</b><small>Open 95–96 and the main poles</small></span>
+              <button type="button" className="wb-modal-close" onClick={() => setToolModal(null)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="wb-modal-body">
+              <label className="wb-lib-search">
+                <Search size={14} />
+                <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Search parts…" aria-label="Search parts" autoFocus />
+                {libQuery && <button type="button" onClick={() => setLibQuery('')} aria-label="Clear search"><X size={12} /></button>}
+              </label>
+              <div className="wb-lib-cats" role="group" aria-label="Library category">
+                {LIBRARY.map((g) => (
+                  <button key={g.key} type="button" className={libCat === g.key && !libQuery ? 'on' : ''} onClick={() => { setLibCat(g.key); setLibQuery(''); }}>
+                    {g.title.split(' ')[0]}
                   </button>
-                  <button type="button" className="wb-fault-btn short" onClick={() => injectFault('short')}>
-                    <span><b>Short circuit L–N</b><small>≈ 6 kA · MCB trips instantly</small></span>
-                  </button>
-                  <button type="button" className={`wb-fault-btn surge ${runtime.overvoltage ? 'active' : ''}`} onClick={() => injectFault('overvoltage')}>
-                    <span><b>{runtime.overvoltage ? 'Remove overvoltage' : 'Overvoltage +15%'}</b><small>Supply surge · 477 V</small></span>
-                  </button>
-                  <button type="button" className={`wb-fault-btn phase ${runtime.phaseLoss ? 'active' : ''}`} onClick={() => injectFault('phaseLoss')}>
-                    <span><b>{runtime.phaseLoss ? 'Restore phase L3' : 'Phase loss L3'}</b><small>Motor single-phases · overload trips</small></span>
-                  </button>
-                  <button type="button" className="wb-fault-btn fuse" onClick={() => injectFault('fuse')} disabled={!hasFuse}>
-                    <span><b>Blow control fuse</b><small>Open FU2 · coil circuit dead</small></span>
-                  </button>
-                </div>
-                <div className="wb-fault-status">
-                  <span className={runtime.shortFault ? 'on bad' : ''}>Short L–N</span>
-                  <span className={runtime.overvoltage ? 'on warn' : ''}>Overvoltage</span>
-                  <span className={runtime.phaseLoss ? 'on warn' : ''}>Phase loss</span>
-                  <span className={Object.values(runtime.overloadTripped).some(Boolean) ? 'on bad' : ''}>Overload</span>
-                  <span className={Object.values(runtime.contactorTripped).some(Boolean) ? 'on bad' : ''}>Contactor</span>
-                  <span className={Object.values(runtime.mcbOpen).some(Boolean) ? 'on bad' : ''}>MCB</span>
-                  <span className={Object.values(runtime.fusesBlown).some(Boolean) ? 'on bad' : ''}>Fuse</span>
-                </div>
-                <button type="button" className="wb-btn primary-wide" onClick={resetAll}><RotateCcw size={14} /> Clear faults &amp; reset panel</button>
-                <div className="wb-trip-rules">
-                  <b>Automatic trip rules</b>
-                  <span>Overload: current &gt; dial for 1.6 s</span>
-                  <span>Contactor: current &gt; frame rating for 2.2 s</span>
-                  <span>MCB: current &gt; rating for 3 s, or instant short</span>
-                </div>
-
+                ))}
               </div>
-            )}
+              <div className="wb-add-grid">
+                {libItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="wb-lib-item"
+                    onClick={() => addComponent(item.key)}
+                    title={`Add ${item.title}`}
+                  >
+                    <span className="wb-lib-sym"><LibrarySymbolIcon kit={item.kit} variant={item.variant} /></span>
+                    <span><b>{item.title}</b><small>{item.sub}</small></span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
-            {sideTab === 'log' && (
-              <div className="wb-log">
-                <div className="wb-panel-head">
-                  <span className="wb-kicker">EVENT LOG</span>
-                  <b>Every click, coil and trip</b>
-                </div>
-                <div className="wb-log-actions">
-                  <span>{logs.length} events</span>
-                  <button type="button" className="wb-mini-btn" onClick={() => setLogs([])} disabled={logs.length === 0}>Clear log</button>
-                </div>
-                <div className="wb-log-list" role="log" aria-live="polite">
-                  {logs.length === 0 && <p className="wb-prop-note">No events yet. Operate the panel or inject a fault.</p>}
-                  {logs.map((entry) => (
-                    <div key={entry.id} className={`wb-log-row ${entry.kind}`}>
-                      <span className="wb-log-dot" />
-                      <div><time>{clockLabel(entry.sim)}</time><p>{entry.text}</p></div>
-                    </div>
+      {/* DRC Popup Modal */}
+      {toolModal === 'drc' && (
+        <div className="wb-modal-backdrop" onClick={() => setToolModal(null)}>
+          <div className="wb-modal" role="dialog" aria-modal="true" aria-label="Design Rule Check" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-modal-head">
+              <div>
+                <span className="wb-kicker">IEC 60204</span>
+                <h2>Design Rule Check</h2>
+              </div>
+              <button type="button" className="wb-modal-close" onClick={() => setToolModal(null)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="wb-modal-body wb-drc">
+              <div className={`wb-drc-summary ${drcErrors > 0 ? 'bad' : drcWarnings > 0 ? 'warn' : 'ok'}`}>
+                <ShieldCheck size={15} />
+                <span>{drcErrors === 0 && drcWarnings === 0 ? 'Every checked rule passed.' : `${drcErrors} error(s) · ${drcWarnings} warning(s)`}</span>
+              </div>
+              {drcIssues.length > 0 && (
+                <div className="wb-drc-list">
+                  {drcIssues.map((issue) => (
+                    <button
+                      key={issue.id}
+                      type="button"
+                      className={`wb-drc-row ${issue.severity}`}
+                      onClick={() => { if (issue.compId) { setSelected(issue.compId); setSelectedWire(null); setToolModal(null); setEditOpen(true); } }}
+                    >
+                      <span className="wb-drc-tag">{issue.rule}</span>
+                      <span className="wb-drc-msg">{issue.message}</span>
+                    </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </aside>
-      </div>
+        </div>
+      )}
+
+      {/* Fault Injection Popup Modal */}
+      {toolModal === 'faults' && (
+        <div className="wb-modal-backdrop" onClick={() => setToolModal(null)}>
+          <div className="wb-modal" role="dialog" aria-modal="true" aria-label="Fault Injection" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-modal-head">
+              <div>
+                <span className="wb-kicker">PROTECTION TEST</span>
+                <h2>Fault Injection</h2>
+              </div>
+              <button type="button" className="wb-modal-close" onClick={() => setToolModal(null)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="wb-modal-body wb-faults">
+              <div className="wb-fault-btns">
+                <button type="button" className="wb-fault-btn overload" onClick={() => injectFault('overload')} disabled={!hasOverload}>
+                  <span><b>Thermal overload trip</b><small>Open 95–96 and main poles</small></span>
+                </button>
+                <button type="button" className="wb-fault-btn short" onClick={() => injectFault('short')}>
+                  <span><b>Short circuit L–N</b><small>≈ 6 kA · MCB trips instantly</small></span>
+                </button>
+                <button type="button" className={`wb-fault-btn surge ${runtime.overvoltage ? 'active' : ''}`} onClick={() => injectFault('overvoltage')}>
+                  <span><b>{runtime.overvoltage ? 'Remove overvoltage' : 'Overvoltage +15%'}</b><small>Supply surge</small></span>
+                </button>
+                <button type="button" className={`wb-fault-btn phase ${runtime.phaseLoss ? 'active' : ''}`} onClick={() => injectFault('phaseLoss')}>
+                  <span><b>{runtime.phaseLoss ? 'Restore phase L3' : 'Phase loss L3'}</b><small>Single-phase condition</small></span>
+                </button>
+                <button type="button" className="wb-fault-btn fuse" onClick={() => injectFault('fuse')} disabled={!hasFuse}>
+                  <span><b>Blow control fuse</b><small>Open control circuit</small></span>
+                </button>
+              </div>
+              <button type="button" className="wb-btn primary-wide" onClick={resetAll}><RotateCcw size={14} /> Clear faults &amp; reset panel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Event Log Popup Modal */}
+      {toolModal === 'log' && (
+        <div className="wb-modal-backdrop" onClick={() => setToolModal(null)}>
+          <div className="wb-modal" role="dialog" aria-modal="true" aria-label="Event log" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-modal-head">
+              <div>
+                <span className="wb-kicker">SIMULATION</span>
+                <h2>Event Log</h2>
+              </div>
+              <button type="button" className="wb-modal-close" onClick={() => setToolModal(null)} aria-label="Close"><X size={16} /></button>
+            </div>
+            <div className="wb-modal-body wb-log">
+              <div className="wb-log-actions">
+                <span>{logs.length} events</span>
+                <button type="button" className="wb-mini-btn" onClick={() => setLogs([])} disabled={logs.length === 0}>Clear</button>
+              </div>
+              <div className="wb-log-list" role="log" aria-live="polite">
+                {logs.length === 0 && <p className="wb-prop-note">No events yet.</p>}
+                {logs.map((entry) => (
+                  <div key={entry.id} className={`wb-log-row ${entry.kind}`}>
+                    <span className="wb-log-dot" />
+                    <div><time>{clockLabel(entry.sim)}</time><p>{entry.text}</p></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {popupComp && (
         <div className="wb-inst-popup" role="dialog" aria-label={`${popupComp.label} instrument panel`}>
           <div className="wb-inst-popup-head">
-            <span className="wb-kicker">INSTRUMENT PART · {popupComp.label}</span>
-            <button type="button" className="wb-head-icon" onClick={() => setInstrumentId(null)} aria-label="Close instrument panel"><X size={15} /></button>
+            <span className="wb-kicker">INSTRUMENT · {popupComp.label}</span>
+            <button type="button" className="wb-modal-close" onClick={() => setInstrumentId(null)} aria-label="Close instrument panel"><X size={15} /></button>
           </div>
           <div className="wb-inst-popup-body">
             {popupComp.kit === 'multimeter' && (
@@ -2049,26 +3067,15 @@ export function Workbench({
           <p className="wb-inst-popup-note">
             {wiredProbes.length > 0
               ? `Probes wired to ${wiredProbes.map((p) => wireName(project, p)).join(' · ')}.`
-              : popupComp.kit === 'multimeter'
-                ? 'No probe wires yet. In Edit, wire the meter V and COM terminals to the points you want to measure. Or press a range and tap two circuit terminals.'
-                : 'No probe wires yet. In Edit, wire the instrument terminals to the circuit. Tap the instrument on the sheet to reopen this panel.'}
+              : 'Wire the instrument terminals to the circuit to measure live values.'}
           </p>
         </div>
       )}
-
-      <div className="wb-foot">
-        <span><b>How it works:</b> the solver traces closed contacts, coils and loads every 50 ms. Gold terminals are live; blue are neutral.</span>
-        <span>VoltLab Circuit Studio · blank start, examples, My Projects, instruments as parts, DRC, faults and speed control</span>
-      </div>
     </div>
   );
 }
 
 /* ------------------------------- small helpers ----------------------------- */
-
-function fmtAmp(v: number) {
-  return v >= 1 ? `${v.toFixed(2)} A` : `${v.toFixed(3)} A`;
-}
 
 function wireName(project: WBProject, ref: WBTerminal) {
   const c = project.components.find((x) => x.id === ref.comp);

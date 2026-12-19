@@ -1,4 +1,4 @@
-export type GroupKey = 'A' | 'B' | 'C' | 'D' | 'E';
+export type GroupKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 export type ViewMode = 'schematic' | 'wiring' | 'ladder' | 'real';
 
 export type CircuitKind =
@@ -8,8 +8,13 @@ export type CircuitKind =
   | 'two-places'
   | 'lamps'
   | 'reversing'
+  | 'reversing-lamps'
+  | 'reversing-auto'
+  | 'reversing-auto-manual'
   | 'limits'
   | 'star-delta'
+  | 'auto-star-delta'
+  | 'star-delta-lamps'
   | 'dahlander'
   | 'sequential'
   | 'timed-sequential'
@@ -22,7 +27,10 @@ export type CircuitKind =
   | 'conveyor'
   | 'lift'
   | 'plc-tank'
-  | 'crane';
+  | 'crane'
+  | 'soft-starter'
+  | 'vfd'
+  | 'slip-ring';
 
 export interface Circuit {
   id: number;
@@ -81,6 +89,13 @@ export const GROUPS: Group[] = [
     title: 'PLC & automation',
     description: 'Siemens S7-1200 style ladder logic. Inputs on the left, outputs on the right, live state in between.',
     accent: '#f472b6',
+  },
+  {
+    key: 'F',
+    eyebrow: 'Group F · Drives & special starters',
+    title: 'Drives & special starters',
+    description: 'Electronic soft starters, variable frequency drives and wound-rotor slip-ring resistance starting.',
+    accent: '#facc15',
   },
 ];
 
@@ -214,20 +229,20 @@ export const CIRCUITS: Circuit[] = [
   {
     id: 8,
     code: '08',
-    title: 'Star–Delta Starter',
-    short: 'The motor starts in star, then the timer changes it to delta after 8 seconds.',
+    title: 'Manual Star–Delta Starter',
+    short: 'Start in star (-S2) at reduced current, then press DELTA (-S3) to switch to full torque.',
     kind: 'star-delta',
     group: 'B',
-    tags: ['KM1 MAIN', 'KM2 STAR', 'KM3 DELTA', 'Timer 8 s'],
+    tags: ['KM1 MAIN', 'KM2 STAR', 'KM3 DELTA', 'Manual S2/S3'],
     principle:
-      'KM MAIN and KM STAR energise together. The motor sees 230 V per winding and draws a low starting current. After the timer reaches 8 s, KM STAR opens and KM DELTA closes. The motor now sees 400 V per winding and runs at full torque.',
+      'Pressing Start STAR (-S2) energises KM1 MAIN and KM2 STAR together so each motor winding sees 230 V at low starting current. When the motor reaches speed, pressing DELTA (-S3) opens KM2 and latches KM3 DELTA for full 400 V running torque.',
     watch: [
-      'STAR and DELTA are electrically interlocked. They never close together.',
-      'Watch the timer bar move from STAR to DELTA.',
-      'Motor current rises when the circuit changes to DELTA.',
+      'STAR (-S2) and DELTA (-S3) are electrically interlocked via NC contacts.',
+      'Motor stays in STAR until you press the DELTA (-S3) button.',
+      'Motor current rises smoothly when you switch from STAR to DELTA.',
     ],
     views: ['schematic', 'wiring', 'real'],
-    spec: '400 V · 3~ · 8 s transition',
+    spec: '400 V · 3~ · Manual S2/S3',
   },
   {
     id: 9,
@@ -462,6 +477,150 @@ export const CIRCUITS: Circuit[] = [
     ],
     views: ['ladder', 'wiring', 'real'],
     spec: '24 V DC · CPU 1214C · 500 kg load',
+  },
+  {
+    id: 22,
+    code: '22',
+    title: 'Forward / Reverse With Signal Lamps',
+    short: 'Interlocked reversing starter with green FWD, amber REV and red POWER/FAULT lamps.',
+    kind: 'reversing-lamps',
+    group: 'B',
+    tags: ['KM1 FWD', 'KM2 REV', 'Signal lamps'],
+    principle:
+      'KM1 runs the motor forward and KM2 swaps L1 and L3 to reverse it. Auxiliary NC contacts (21–22) cross-interlock both coils while NO contacts (31–32) drive dedicated forward and reverse indicator lamps.',
+    watch: [
+      'Stop the motor before switching between FWD and REV.',
+      'The green lamp follows KM1 and the amber lamp follows KM2.',
+      'Cross-interlock contacts stop both contactors closing at the same time.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · Interlocked + lamps',
+  },
+  {
+    id: 23,
+    code: '23',
+    title: 'Automatic Star–Delta Starter',
+    short: 'On-delay timer automatically switches the motor from star starting to delta running.',
+    kind: 'auto-star-delta',
+    group: 'B',
+    tags: ['KM1 MAIN', 'KM2 STAR', 'KM3 DELTA', 'Auto timer'],
+    principle:
+      'Pressing START latches KM1 (main) and KM2 (star) together while energizing the timer relay. After the preset delay, the timer opens KM2 and closes KM3 (delta) automatically so starting current stays low.',
+    watch: [
+      'KM2 and KM3 are electrically interlocked to prevent a bus short.',
+      'Observe the reduced starting state in STAR before transferring to DELTA.',
+      'STOP releases all three contactors and resets the timer.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · Auto open-transition',
+  },
+  {
+    id: 24,
+    code: '24',
+    title: 'Star–Delta With Signal Lamps',
+    short: 'Star–delta motor starter fitted with RUN, STAR and DELTA indication lamps.',
+    kind: 'star-delta-lamps',
+    group: 'B',
+    tags: ['KM1–KM3', 'RUN / STAR / DELTA', 'Lamps'],
+    principle:
+      'Dedicated auxiliary contacts on KM1, KM2 and KM3 feed separate green, amber and blue lamps so the operator can see the exact starting stage and confirm delta transfer at a glance.',
+    watch: [
+      'Green indicates main supply contactor KM1 is closed.',
+      'Amber lights during star starting; blue confirms full delta run.',
+      'Star and delta lamps never illuminate at the same time.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · 3 lamps',
+  },
+  {
+    id: 25,
+    code: '25',
+    title: 'Forward / Reverse With Timer (Automatic)',
+    short: 'Timers alternate the motor automatically between forward and reverse with a safe pause.',
+    kind: 'reversing-auto',
+    group: 'C',
+    tags: ['Auto cycle', 'Timed pause', 'KM1 / KM2'],
+    principle:
+      'An automatic cycle relay alternates KM1 (forward) and KM2 (reverse) using on-delay timers with a short coast-down pause between directions to protect the motor and driven load.',
+    watch: [
+      'Each reversal includes a dead-time pause before the opposite contactor closes.',
+      'Electrical NC interlocks remain active throughout automatic cycling.',
+      'Press STOP at any point to end the sequence immediately.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · Auto reversing timer',
+  },
+  {
+    id: 26,
+    code: '26',
+    title: 'Forward / Reverse (Timer & Manual)',
+    short: 'Selector switch chooses between manual FWD/REV buttons and automatic timed reversal.',
+    kind: 'reversing-auto-manual',
+    group: 'C',
+    tags: ['AUTO / MAN', 'Selector S0', 'Timed / Manual'],
+    principle:
+      'A selector switch routes control power either to manual FWD and REV pushbuttons or to the automatic reversing timer chain. Both modes share the same overload protection and cross-interlocks.',
+    watch: [
+      'In MAN mode, use the FWD and REV buttons independently.',
+      'Switch to AUTO mode to let the timer cycle both directions.',
+      'Signal lamps show active direction regardless of operating mode.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · Auto / Manual',
+  },
+  {
+    id: 27,
+    code: '27',
+    title: 'Soft Starter',
+    short: 'Controlled voltage ramp lowers inrush current and smooths mechanical torque on start/stop.',
+    kind: 'soft-starter',
+    group: 'F',
+    tags: ['Voltage ramp', 'Bypass KM1', 'Low inrush'],
+    principle:
+      'Thyristor pairs gradually raise motor voltage from an initial pedestal to full line voltage over the ramp time. Once up to speed, bypass contactor KM1 closes to eliminate semiconductor heat losses.',
+    watch: [
+      'Starting torque rises smoothly without abrupt mechanical shock.',
+      'After the ramp completes, the bypass contactor carries full load current.',
+      'Soft-stop gently ramps voltage down to prevent water hammer in pumps.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · 7.5 kW · Ramp start',
+  },
+  {
+    id: 28,
+    code: '28',
+    title: 'Variable Frequency Drive (VFD)',
+    short: 'Adjusts motor frequency and voltage together (V/f) for smooth speed control from 0–50 Hz.',
+    kind: 'vfd',
+    group: 'F',
+    tags: ['V/f control', '0–50 Hz', 'PWM inverter'],
+    principle:
+      'Three-phase AC is rectified to DC, filtered on the DC bus, and synthesized into variable-frequency PWM output by IGBTs. Varying frequency controls synchronous speed while keeping voltage proportional to maintain flux.',
+    watch: [
+      'Enable command energizes the drive run lamp and accelerates smoothly.',
+      'DC bus ready lamp confirms supply power is healthy before running.',
+      'Lower frequencies deliver steady torque with reduced power on fans and pumps.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · 5.5 kW · 0–50 Hz',
+  },
+  {
+    id: 29,
+    code: '29',
+    title: 'Slip-Ring Rheostat Starter',
+    short: 'External rotor resistance limits starting current and boosts starting torque in steps.',
+    kind: 'slip-ring',
+    group: 'F',
+    tags: ['Wound rotor', 'Resistance bank', 'KM1 / KM2'],
+    principle:
+      'A wound-rotor motor connects external rheostat banks to the rotor through slip rings and brushes. Starting with resistance in circuit raises torque and cuts inrush; KM2 then shorts out the resistance step once speed rises.',
+    watch: [
+      'KM1 closes the stator supply with full rotor resistance inserted.',
+      'Closing step contactor KM2 shorts out the external rheostat for full speed.',
+      'Ideal for heavy-inertia loads such as crushers, hoists and mills.',
+    ],
+    views: ['schematic', 'wiring', 'real'],
+    spec: '400 V · 3~ · 11 kW · 2-step rotor',
   },
 ];
 

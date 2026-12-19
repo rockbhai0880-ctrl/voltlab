@@ -8,7 +8,7 @@ import { useProjects, type SavedProject } from '../lib/projects';
 import type { CloudState } from '../lib/cloud';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend);
-const GROUP_ACCENT: Record<GroupKey, string> = { A: '#2dd4bf', B: '#fb923c', C: '#a78bfa', D: '#38bdf8', E: '#f472b6' };
+const GROUP_ACCENT: Record<GroupKey, string> = { A: '#2dd4bf', B: '#fb923c', C: '#a78bfa', D: '#38bdf8', E: '#f472b6', F: '#facc15' };
 
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60);

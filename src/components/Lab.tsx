@@ -20,7 +20,7 @@ import { ControlPanel } from './ControlPanel';
 import { RealView } from './RealView';
 import { MotorChart } from './MotorChart';
 
-const GROUP_ACCENT: Record<GroupKey, string> = { A: '#2dd4bf', B: '#fb923c', C: '#a78bfa', D: '#38bdf8', E: '#f472b6' };
+const GROUP_ACCENT: Record<GroupKey, string> = { A: '#2dd4bf', B: '#fb923c', C: '#a78bfa', D: '#38bdf8', E: '#f472b6', F: '#facc15' };
 
 export function Lab({
   circuit,

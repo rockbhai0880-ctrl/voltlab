@@ -108,8 +108,8 @@ export function runDrc(project: WBProject, solved: WBSolved, runtime: WBRuntime)
     }
   }
 
-  const hasStart = comps.some((c) => c.kit === 'pushbutton' && c.variant === 'start');
-  const hasStop = comps.some((c) => c.kit === 'pushbutton' && c.variant === 'stop');
+  const hasStart = comps.some((c) => c.kit === 'pushbutton' && (c.variant === 'start' || c.variant === 'selector' || c.variant === 'float-no'));
+  const hasStop = comps.some((c) => c.kit === 'pushbutton' && (c.variant === 'stop' || c.variant === 'estop' || c.variant === 'selector' || c.variant === 'float-nc'));
   if (motors.length && contactors.length && !hasStart) {
     issues.push({ id: 'no-start', severity: 'warning', rule: 'DRC-031', message: 'No START pushbutton found. The operator cannot start the motor.' });
   }
@@ -137,10 +137,6 @@ export function runDrc(project: WBProject, solved: WBSolved, runtime: WBRuntime)
     if (w.color === 'pe' && !(w.from.term === 'PE' || w.to.term === 'PE')) {
       issues.push({ id: `pe-color-${w.id}`, severity: 'warning', rule: 'DRC-043', message: `Wire W${w.number} is green/yellow PE but does not land on a PE terminal.` });
     }
-  }
-
-  for (const c of comps) {
-    if (c.kit === 'overload' && !hasWire(c.id)) continue;
   }
 
   return issues;
