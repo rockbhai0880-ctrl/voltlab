@@ -6,18 +6,18 @@ import { ALL_EXTRA_KITS } from './electronicsData';
 import { ExtraLibraryIcon } from './ElectronicSymbols';
 
 export const IEC = {
-  ink: '#e6edf3',
-  dim: '#7d8896',
-  tag: '#3fb950',      // Component designation (-Q1, -KM1, -F1, -M1)
-  sub: '#f0b429',      // Function / note label (Pump, High level, Start)
-  term: '#8b98a8',     // Terminal markings (1, 2, 13, 14, A1, A2, U, V, W)
-  live: '#ff5d5d',     // Energized phase conductor
-  neutral: '#4da3ff',  // Neutral conductor
-  pe: '#44c767',       // Protective earth
-  bg: '#161b22',       // Drafting sheet background
+  ink: '#f2f7fd',      // Symbol ink — near-white for strong contrast on the slate sheet
+  dim: '#aab8c9',      // Secondary notes (was too dark on the grid)
+  tag: '#7ee787',      // Component designation (-Q1, -KM1, -F1, -M1) · green = identity / OK
+  sub: '#fbbf24',      // Function / note label · amber = energy / attention
+  term: '#b3c0d0',     // Terminal markings (1, 2, 13, 14, A1, A2, U, V, W)
+  live: '#ff6b6b',     // Energized phase conductor · red = danger / power
+  neutral: '#60a5fa',  // Neutral conductor · blue = return / cool
+  pe: '#4ade80',       // Protective earth · green = safety earth
+  bg: '#171c24',       // Drafting sheet background (slate, like modern EDA tools)
   closed: '#4ade80',   // Active closed contact
-  trip: '#f85149',     // Tripped / fault / blown
-  sw: 2,
+  trip: '#f87171',     // Tripped / fault / blown
+  sw: 2.1,
 } as const;
 
 export function IecTermMark({ x, y, text, align = 'start' }: { x: number; y: number; text: string; align?: 'start' | 'end' | 'middle' }) {

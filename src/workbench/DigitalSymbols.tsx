@@ -4,6 +4,7 @@
 
 import type { Kit, WBComp, WBRuntime, WBSolved } from './model';
 import { DIGITAL_WIRING_SIZE } from './digitalData';
+import { LedGlow } from './LedGlow';
 
 const SEG7_MASK: number[] = [
   0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07,
@@ -273,7 +274,7 @@ export function DigitalSchematicSymbol({ comp, solved, runtime }: { comp: WBComp
             <line x1={-52} y1={0} x2={-32} y2={0} stroke={gOn ? '#22c55e' : '#4ade80'} strokeWidth={gOn ? 2.6 : 2} />
             <line x1={-52} y1={24} x2={-32} y2={24} stroke={bOn ? '#3b82f6' : '#60a5fa'} strokeWidth={bOn ? 2.6 : 2} />
             <line x1={32} y1={0} x2={52} y2={0} stroke={ink} strokeWidth={2} />
-            {rgbLit && <circle cx={0} cy={0} r={22} fill={mixHex} fillOpacity={0.34} className="wb-bulb-glow" pointerEvents="none" />}
+            {rgbLit && <LedGlow color={mixHex} r={22} hot />}
             <circle cx={0} cy={0} r={14} fill={mixHex} fillOpacity={rgbLit ? 0.92 : 0.4} stroke="#e2e8f0" strokeWidth={1.6} />
             <text x={0} y={3} textAnchor="middle" fontSize={7.5} fill={rOn && gOn && bOn ? '#0f172a' : '#fff'} fontWeight={800} fontFamily="var(--mono)">{rgbLit ? ch : 'RGB'}</text>
             <text x={0} y={-38} textAnchor="middle" fontSize={9} fill={cyan} fontWeight={800} fontFamily="var(--mono)">{comp.label}</text>
@@ -376,7 +377,7 @@ export function DigitalSchematicSymbol({ comp, solved, runtime }: { comp: WBComp
           <g>
             <line x1={-48} y1={0} x2={-20} y2={0} stroke={ink} strokeWidth={2} />
             <line x1={20} y1={0} x2={48} y2={0} stroke={ink} strokeWidth={2} />
-            {bulbLit && <circle cx={0} cy={0} r={30} fill="#fde047" fillOpacity={0.34} className="wb-bulb-glow" pointerEvents="none" />}
+            {bulbLit && <LedGlow color="#fde047" r={28} />}
             <circle cx={0} cy={0} r={20} fill={bulbLit ? '#fde047' : '#0b1420'} fillOpacity={bulbLit ? 0.45 : 1} stroke={bulbLit ? '#fef08a' : ink} strokeWidth={2} />
             <path d="M-13 -13 L13 13 M-13 13 L13 -13" stroke={bulbLit ? '#ffffff' : ink} strokeWidth={2} />
             <text x={0} y={-26} textAnchor="middle" fontSize={9} fill={bulbLit ? '#fef08a' : cyan} fontWeight={800} fontFamily="var(--mono)">{comp.label} {bulbLit ? 'LIT' : 'LAMP'}</text>
@@ -605,7 +606,7 @@ export function DigitalWiringArt({ comp, solved, runtime }: { comp: WBComp; solv
         <Seg7Glyph nibble={(comp.props.segDigit ?? 0) & 0xf} x={-4} y={0} scale={0.75} active />
       ) : comp.kit === 'el_switch' && comp.variant === 'bulb' ? (
         <g>
-          {a?.ledOn && <circle cx={0} cy={-4} r={28} fill="#fde047" fillOpacity={0.34} className="wb-bulb-glow" pointerEvents="none" />}
+          {a?.ledOn && <LedGlow color="#fde047" x={0} y={-4} r={28} />}
           <circle cx={0} cy={-4} r={18} fill={a?.ledOn ? '#fde047' : '#1e293b'} fillOpacity={a?.ledOn ? 0.9 : 0.75} stroke={a?.ledOn ? '#fef08a' : '#64748b'} strokeWidth={1.8} />
           <path d="M -9 -10 L 9 2 M -9 2 L 9 -10" stroke={a?.ledOn ? '#ffffff' : '#64748b'} strokeWidth={1.6} />
           <text x={0} y={sz.h / 2 - 8} textAnchor="middle" fontSize={7.2} fill={a?.ledOn ? '#fef08a' : '#94a3b8'} fontWeight={700} fontFamily="var(--mono)">

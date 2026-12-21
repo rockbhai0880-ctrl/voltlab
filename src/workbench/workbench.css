@@ -5,16 +5,16 @@
 }
 
 .wb-shell {
-  --wb-bg: #0f1318;
-  --wb-surface: #141920;
-  --wb-panel: #161b22;
-  --wb-panel2: #1c222b;
-  --wb-line: #262f3b;
-  --wb-line2: #34404f;
-  --wb-text: #e6edf3;
-  --wb-muted: #98a6b5;
-  --wb-dim: #6e7d8e;
-  --wb-accent: #3fb950;
+  --wb-bg: #0d1117;
+  --wb-surface: #151b23;
+  --wb-panel: #171d26;
+  --wb-panel2: #1d2530;
+  --wb-line: #2a3441;
+  --wb-line2: #3b4a5e;
+  --wb-text: #f0f6fc;
+  --wb-muted: #a8b7c8;
+  --wb-dim: #7f8fa1;
+  --wb-accent: #46c15a;
   --wb-accent-soft: #2ea043;
   --wb-amber: #d29922;
   --wb-red: #f85149;
@@ -1015,6 +1015,119 @@
 }
 
 /* Add Components Grid inside Modal */
+.wb-add-modal {
+  width: min(780px, 100%);
+}
+
+.wb-add-count {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(70, 193, 90, 0.4);
+  background: rgba(70, 193, 90, 0.1);
+  color: var(--wb-accent);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.wb-recent {
+  margin-bottom: 10px;
+}
+
+.wb-recent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.wb-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--wb-line2);
+  border-left: 2px solid var(--cat, var(--wb-accent));
+  background: var(--wb-bg);
+  color: var(--wb-text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-recent-chip:hover {
+  border-color: var(--cat, var(--wb-accent));
+  background: var(--wb-panel2);
+}
+
+.wb-add-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 8px;
+  font-size: 10.5px;
+  color: var(--wb-muted);
+}
+
+.wb-add-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.wb-add-legend i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 6px;
+}
+
+.wb-add-legend i:first-child {
+  margin-left: 0;
+}
+
+.wb-add-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--wb-line);
+  background: var(--wb-surface);
+  font-size: 11.5px;
+  color: var(--wb-muted);
+}
+
+.wb-add-foot > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-add-done {
+  background: var(--wb-accent) !important;
+  color: #07120a !important;
+  border-color: var(--wb-accent) !important;
+  font-weight: 800 !important;
+  padding: 6px 16px !important;
+}
+
+.wb-add-empty {
+  grid-column: 1 / -1;
+  padding: 24px 10px;
+  text-align: center;
+  color: var(--wb-muted);
+  font-size: 12px;
+}
+
 .wb-lib-search {
   display: flex;
   align-items: center;
@@ -1063,14 +1176,33 @@
 
 .wb-lib-cats button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 1px solid var(--wb-line);
+  border-left: 2px solid var(--cat, var(--wb-line2));
   background: var(--wb-bg);
   color: var(--wb-muted);
   font-size: 11px;
   font-weight: 600;
-  padding: 6px 11px;
+  padding: 6px 10px;
   border-radius: 7px;
   cursor: pointer;
+}
+
+.wb-lib-cats button i {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.75;
+}
+
+.wb-lib-cats button:hover {
+  color: var(--wb-text);
+  border-color: var(--cat, var(--wb-line2));
 }
 
 .wb-lib-cats button.on {
@@ -1080,6 +1212,11 @@
   font-weight: 700;
 }
 
+.wb-lib-cats button.on i {
+  background: rgba(0, 0, 0, 0.16);
+  opacity: 0.9;
+}
+
 .wb-add-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1087,22 +1224,40 @@
 }
 
 .wb-lib-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
+  padding: 9px 28px 9px 10px;
   border-radius: 8px;
   border: 1px solid var(--wb-line);
+  border-left: 2px solid var(--cat, var(--wb-line2));
   background: var(--wb-surface);
   color: var(--wb-text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition: border-color 0.12s, background 0.12s, transform 0.12s;
 }
 
 .wb-lib-item:hover {
-  border-color: var(--wb-accent);
+  border-color: var(--cat, var(--wb-accent));
   background: var(--wb-panel2);
+  transform: translateY(-1px);
+}
+
+.wb-lib-plus {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  color: var(--cat, var(--wb-muted));
+  opacity: 0.55;
+}
+
+.wb-lib-item:hover .wb-lib-plus {
+  opacity: 1;
 }
 
 .wb-lib-item > span:last-child {
@@ -1131,7 +1286,7 @@
   display: grid;
   place-items: center;
   border-radius: 6px;
-  border: 1px solid var(--wb-line);
+  border: 1px solid var(--cat, var(--wb-line));
   background: var(--wb-bg);
 }
 
@@ -1488,6 +1643,85 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: wbBulbGlow 1.5s ease-in-out infinite;
+}
+
+/* Layered LED glow: wide soft aura, bright inner aura and a hot white core. */
+.wb-led-aura {
+  fill: currentColor;
+  opacity: 0.36;
+  filter: blur(7px);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wbLedBreathe 1.45s ease-in-out infinite;
+}
+
+.wb-led-aura-inner {
+  fill: currentColor;
+  opacity: 0.6;
+  filter: blur(2.6px);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wbLedBreathe 1.45s ease-in-out infinite;
+  animation-delay: -0.18s;
+}
+
+.wb-led-hotspot {
+  fill: #ffffff;
+  opacity: 0.92;
+  filter: blur(0.7px);
+  animation: wbLedHot 1.45s ease-in-out infinite;
+}
+
+@keyframes wbLedBreathe {
+  0%, 100% { opacity: 0.32; transform: scale(0.92); }
+  45% { opacity: 0.72; transform: scale(1.08); }
+}
+
+@keyframes wbLedHot {
+  0%, 100% { opacity: 0.72; }
+  45% { opacity: 1; }
+}
+
+/* Grid style + snap spacing segmented controls in the Tools menu. */
+.wb-grid-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.wb-popover .wb-grid-seg {
+  display: inline-flex;
+  border: 1px solid var(--wb-line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--wb-bg);
+}
+
+.wb-popover .wb-grid-seg button {
+  display: inline-flex;
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  color: var(--wb-muted);
+  background: transparent;
+}
+
+.wb-popover .wb-grid-seg button + button {
+  border-left: 1px solid var(--wb-line);
+}
+
+.wb-popover .wb-grid-seg button:hover {
+  color: var(--wb-text);
+  background: var(--wb-panel2);
+}
+
+.wb-popover .wb-grid-seg button.on {
+  color: #07120a;
+  background: var(--wb-accent);
+  font-weight: 800;
 }
 
 .wb-gen-spin {

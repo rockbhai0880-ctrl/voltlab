@@ -461,6 +461,8 @@ export const EXTRA_LIBRARY_GROUPS: LibraryGroup[] = [
       { key: 'ana-d', kit: 'diode', title: 'Rectifier Diode', sub: '1N4007 · 1000 V / 1 A', variant: 'rectifier', props: { zenerV: 0.7 } },
       { key: 'ana-clamp', kit: 'diode', title: 'Clamping Diode', sub: 'Fast Schottky · Vf=0.3V', variant: 'clamping', props: { zenerV: 0.3 } },
       { key: 'ana-zen', kit: 'diode', title: 'Zener Diode', sub: '5.1 V shunt reference', variant: 'zener', props: { zenerV: 5.1 } },
+      { key: 'ana-zen33', kit: 'diode', title: 'Zener Diode · 3.3 V', sub: 'Low-voltage logic clamp', variant: 'zener', props: { zenerV: 3.3 } },
+      { key: 'ana-zen12', kit: 'diode', title: 'Zener Diode · 12 V', sub: '1N4742A · clamp / reference', variant: 'zener', props: { zenerV: 12 } },
       { key: 'ana-led', kit: 'diode', title: 'LED · Red', sub: 'Vf = 2.0 V · 635 nm', variant: 'led-red', props: { zenerV: 2.0, ledColor: 'red' } },
       { key: 'ana-ledg', kit: 'diode', title: 'LED · Green', sub: 'Vf = 2.1 V · 565 nm', variant: 'led-green', props: { zenerV: 2.1, ledColor: 'green' } },
       { key: 'ana-ledb', kit: 'diode', title: 'LED · Blue', sub: 'Vf = 3.1 V · 470 nm', variant: 'led-blue', props: { zenerV: 3.1, ledColor: 'blue' } },

@@ -1132,13 +1132,17 @@ function driveStarterProject(title: string, kind: string, note?: string): WBProj
   return { ...base, name: title, template: 'custom', note, components };
 }
 
-/** Re-snap components cleanly onto a 20px drafting grid (and zero wire bends). */
-export function autoAlignProject(project: WBProject): WBProject {
-  const snap = (v: number) => Math.round(v / 20) * 20;
+/** Re-snap components cleanly onto the drafting grid and return wires to the clean orthogonal router. */
+export function autoAlignProject(project: WBProject, step = 20): WBProject {
+  const snap = (v: number) => Math.round(v / step) * step;
   return {
     ...project,
-    components: project.components.map((c) => ({ ...c, x: snap(c.x), y: snap(c.y) })),
-    wires: project.wires.map((w) => ({ ...w, bend: 0 })),
+    components: project.components.map((c) => ({
+      ...c,
+      x: snap(c.x),
+      y: snap(c.y),
+    })),
+    wires: project.wires.map((w) => ({ ...w, bend: 0, bendX: 0, bendY: 0, route: 'auto' as const })),
   };
 }
 

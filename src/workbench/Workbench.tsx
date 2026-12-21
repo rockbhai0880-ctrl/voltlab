@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import gsap from 'gsap';
 import { ALL_EXTRA_KITS } from './electronicsData';
 import { ElectronicEditPanel } from './ElectronicEditPanel';
@@ -125,7 +125,27 @@ function stripSchFor(project: WBProject, compId: string): WBProject {
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
-const snap = (v: number) => Math.round(v / 20) * 20;
+const snapTo = (v: number, step: number) => Math.round(v / step) * step;
+
+/* Colour psychology per library family: amber = power, orange = analog,
+   violet = logic, teal = sensors, blue = measurement, green = loads, pink = machines. */
+const LIB_CATEGORY_COLOR: Record<string, string> = {
+  power: '#fbbf24',
+  switch: '#fb923c',
+  control: '#f87171',
+  loads: '#4ade80',
+  instruments: '#facc15',
+  sources_gen: '#60a5fa',
+  el_switches: '#38bdf8',
+  logic_gates: '#a78bfa',
+  seq_msi: '#c084fc',
+  sensors: '#2dd4bf',
+  measurement: '#38bdf8',
+  dc_machines: '#f472b6',
+  analog: '#fb923c',
+};
+const libGroupColor = (key: string) => LIBRARY.find((g) => g.items.some((i) => i.key === key))?.key ?? '';
+const libItemColor = (key: string) => LIB_CATEGORY_COLOR[libGroupColor(key)] ?? '#93c5fd';
 
 const VIEW_DIMS = { landscape: { w: 1200, h: 760 }, portrait: { w: 760, h: 1200 } } as const;
 const shortName = (label: string) => label.split(/[·\s]/)[0] || label;
@@ -340,6 +360,9 @@ export function Workbench({
   const [quickMeterOpen, setQuickMeterOpen] = useState(false);
   const [libQuery, setLibQuery] = useState('');
   const [libCat, setLibCat] = useState('power');
+  const [addCount, setAddCount] = useState(0);
+  const [recentAdds, setRecentAdds] = useState<string[]>([]);
+  const addSearchRef = useRef<HTMLInputElement | null>(null);
   const [navMenu, setNavMenu] = useState<NavMenu>(null);
   const [toolModal, setToolModal] = useState<ToolModal>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -354,6 +377,8 @@ export function Workbench({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [gridOn, setGridOn] = useState(true);
+  const [gridStyle, setGridStyle] = useState<'dots' | 'lines'>('dots');
+  const [snapStep, setSnapStep] = useState<10 | 20 | 40>(20);
   const [soundOn, setSoundOn] = useState(initialSound);
   const [isFs, setIsFs] = useState(false);
   const [savedAt, setSavedAt] = useState('');
@@ -502,6 +527,15 @@ export function Workbench({
       /* ignore storage errors */
     }
   }, [soundOn]);
+
+  useEffect(() => {
+    if (toolModal !== 'add') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolModal(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toolModal]);
 
   /* ------------------------------- autosave ------------------------------- */
 
@@ -1245,22 +1279,36 @@ export function Workbench({
     playSound('click');
   };
 
+  const openAdd = () => {
+    setNavMenu(null);
+    setAddCount(0);
+    setRecentAdds([]);
+    setToolModal('add');
+  };
+
   const addComponent = (itemKey: string, pos?: { x: number; y: number }) => {
     const item = itemFor(itemKey);
     const spec = BOX_SPEC[item.kit];
     const comps = projectRef.current.components;
+    const keepAddOpen = toolModal === 'add';
     const seed = (Date.now() + Math.floor(Math.random() * 999)) % 1_000_000_000;
     let spot = pos ?? findFreeSpot(comps, spec.w, spec.h);
-    spot = { x: clamp(snap(spot.x), 70, 1130), y: clamp(snap(spot.y), 80, 690) };
+    spot = { x: clamp(snapTo(spot.x, snapStep), 70, 1130), y: clamp(snapTo(spot.y, snapStep), 80, 690) };
     if (isInstrument(item.kit)) spot = { x: clamp(spot.x, 130, 1080), y: clamp(spot.y, 430, 620) };
     const comp = makeComponent(item, comps, spot.x, spot.y, seed);
     commit((p) => ({ ...p, template: 'custom', components: [...p.components, comp] }));
     setSelected(comp.id);
     setSelectedWire(null);
     setWireStart(null);
-    if (isInstrument(item.kit)) setInstrumentId(comp.id);
+    if (isInstrument(item.kit) && !keepAddOpen) setInstrumentId(comp.id);
     setMode('edit');
-    setToolModal(null);
+    if (keepAddOpen) {
+      setAddCount((n) => n + 1);
+      setRecentAdds((prev) => [item.key, ...prev.filter((k) => k !== item.key)].slice(0, 6));
+      window.requestAnimationFrame(() => addSearchRef.current?.focus());
+    } else {
+      setToolModal(null);
+    }
     addLog('wire', `Added ${item.title} as ${comp.label}.`);
     notify(`${item.title} added`);
     playSound('click');
@@ -1728,8 +1776,8 @@ export function Workbench({
       setWireDrop(hit);
     } else {
       const w = clientToWorld(e.clientX, e.clientY);
-      const nx = clamp(snap(w.x + drag.dx), 70, 1130);
-      const ny = clamp(snap(w.y + drag.dy), 80, 690);
+      const nx = clamp(snapTo(w.x + drag.dx, snapStep), 70, 1130);
+      const ny = clamp(snapTo(w.y + drag.dy, snapStep), 80, 690);
       const cur = projectRef.current.components.find((c) => c.id === drag.id);
       if (!cur || (cur.x === nx && cur.y === ny)) return;
       if (!historyArmed.current) {
@@ -1939,9 +1987,9 @@ export function Workbench({
   const selectedPorts = activeComp ? terminalDefs(activeComp) : [];
 
   const autoAlign = () => {
-    commit((p) => autoAlignProject(p));
+    commit((p) => autoAlignProject(p, snapStep));
     fitFor(projectRef.current, orientation);
-    notify('Snapped parts to 20 px grid');
+    notify(`Aligned parts on the ${snapStep} px grid · wires tidied`);
     playSound('click');
   };
 
@@ -2017,7 +2065,7 @@ export function Workbench({
           <button
             type="button"
             className={`wb-nav-btn wb-nav-add ${toolModal === 'add' ? 'active' : ''}`}
-            onClick={() => { setNavMenu(null); setToolModal('add'); }}
+            onClick={openAdd}
             title="Add components"
           >
             <Plus size={15} />
@@ -2085,6 +2133,19 @@ export function Workbench({
                       <button type="button" onClick={() => setGridOn((v) => !v)}>
                         <Grid3X3 size={14} /> Grid {gridOn ? 'ON' : 'OFF'}
                       </button>
+                      {gridOn && (
+                        <div className="wb-grid-opts">
+                          <div className="wb-grid-seg" role="group" aria-label="Grid style">
+                            <button type="button" className={gridStyle === 'dots' ? 'on' : ''} onClick={() => setGridStyle('dots')}>Dots</button>
+                            <button type="button" className={gridStyle === 'lines' ? 'on' : ''} onClick={() => setGridStyle('lines')}>Lines</button>
+                          </div>
+                          <div className="wb-grid-seg" role="group" aria-label="Snap spacing">
+                            {[10, 20, 40].map((step) => (
+                              <button key={step} type="button" className={snapStep === step ? 'on' : ''} onClick={() => setSnapStep(step as 10 | 20 | 40)}>{step}</button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <button type="button" onClick={() => { autoAlign(); setNavMenu(null); }}>
                         <LayoutGrid size={14} /> Auto-Align Parts
                       </button>
@@ -2361,6 +2422,8 @@ export function Workbench({
               probes={probes}
               meterMode={meterMode}
               gridOn={gridOn}
+              gridStyle={gridStyle}
+              snapStep={snapStep}
               zoom={zoom}
               pan={pan}
               viewW={viewNow().w}
@@ -3120,26 +3183,69 @@ export function Workbench({
       {/* Add Components Popup Modal (triggered from 3-button nav "Add") */}
       {toolModal === 'add' && (
         <div className="wb-modal-backdrop" onClick={() => setToolModal(null)}>
-          <div className="wb-modal wb-modal-wide" role="dialog" aria-modal="true" aria-label="Add components" onClick={(e) => e.stopPropagation()}>
+          <div className="wb-modal wb-modal-wide wb-add-modal" role="dialog" aria-modal="true" aria-label="Add components" onClick={(e) => e.stopPropagation()}>
             <div className="wb-modal-head">
               <div>
-                <span className="wb-kicker">IEC 60617 LIBRARY</span>
-                <h2>Add component</h2>
+                <span className="wb-kicker">IEC 60617 · IEC 81346 LIBRARY</span>
+                <h2>Add components <small className="wb-add-count">{project.components.length} on sheet</small></h2>
               </div>
               <button type="button" className="wb-modal-close" onClick={() => setToolModal(null)} aria-label="Close"><X size={16} /></button>
             </div>
             <div className="wb-modal-body">
               <label className="wb-lib-search">
                 <Search size={14} />
-                <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Search parts…" aria-label="Search parts" autoFocus />
+                <input
+                  ref={addSearchRef}
+                  value={libQuery}
+                  onChange={(e) => setLibQuery(e.target.value)}
+                  placeholder="Search parts by name, value or function…"
+                  aria-label="Search parts"
+                  autoFocus
+                />
                 {libQuery && <button type="button" onClick={() => setLibQuery('')} aria-label="Clear search"><X size={12} /></button>}
               </label>
+              {recentAdds.length > 0 && !libQuery && (
+                <div className="wb-recent">
+                  <span className="wb-kicker">ADDED IN THIS SESSION · TAP TO ADD AGAIN</span>
+                  <div className="wb-recent-row">
+                    {recentAdds.map((key) => {
+                      const it = itemFor(key);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className="wb-recent-chip"
+                          style={{ '--cat': libItemColor(key) } as CSSProperties}
+                          onClick={() => addComponent(key)}
+                        >
+                          <Plus size={11} /> {it.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="wb-lib-cats" role="group" aria-label="Library category">
                 {LIBRARY.map((g) => (
-                  <button key={g.key} type="button" className={libCat === g.key && !libQuery ? 'on' : ''} onClick={() => { setLibCat(g.key); setLibQuery(''); }}>
-                    {g.shortTitle ?? g.title.split(' ')[0]}
+                  <button
+                    key={g.key}
+                    type="button"
+                    className={libCat === g.key && !libQuery ? 'on' : ''}
+                    style={{ '--cat': LIB_CATEGORY_COLOR[g.key] ?? '#93c5fd' } as CSSProperties}
+                    onClick={() => { setLibCat(g.key); setLibQuery(''); addSearchRef.current?.focus(); }}
+                  >
+                    {g.shortTitle ?? g.title.split(' ')[0]} <i>{g.items.length}</i>
                   </button>
                 ))}
+              </div>
+              <div className="wb-add-info">
+                <span>{libQuery ? `Search results · ${libItems.length} parts` : `${libGroup.title} · ${libItems.length} parts`}</span>
+                <span className="wb-add-legend">
+                  <i style={{ background: '#fbbf24' }} />Power
+                  <i style={{ background: '#fb923c' }} />Analog
+                  <i style={{ background: '#a78bfa' }} />Logic
+                  <i style={{ background: '#2dd4bf' }} />Sensor
+                </span>
               </div>
               <div className="wb-add-grid">
                 {libItems.map((item) => (
@@ -3147,13 +3253,27 @@ export function Workbench({
                     key={item.key}
                     type="button"
                     className="wb-lib-item"
+                    style={{ '--cat': libItemColor(item.key) } as CSSProperties}
                     onClick={() => addComponent(item.key)}
-                    title={`Add ${item.title}`}
+                    title={`Add ${item.title} — panel stays open`}
                   >
                     <span className="wb-lib-sym"><LibrarySymbolIcon kit={item.kit} variant={item.variant} /></span>
                     <span><b>{item.title}</b><small>{item.sub}</small></span>
+                    <span className="wb-lib-plus" aria-hidden="true"><Plus size={13} /></span>
                   </button>
                 ))}
+                {libItems.length === 0 && (
+                  <div className="wb-add-empty">No parts match “{libQuery}”. Try “zener”, “op-amp”, “LDR” or “ADC”.</div>
+                )}
+              </div>
+            </div>
+            <div className="wb-add-foot">
+              <span>{addCount > 0 ? `${addCount} part${addCount === 1 ? '' : 's'} added · panel stays open` : 'Tap a part to add it. The panel stays open for more parts.'}</span>
+              <div>
+                {addCount > 0 && (
+                  <button type="button" className="wb-mini-btn" onClick={() => { setAddCount(0); setRecentAdds([]); }}>Clear count</button>
+                )}
+                <button type="button" className="wb-mini-btn wb-add-done" onClick={() => setToolModal(null)}>Done</button>
               </div>
             </div>
           </div>

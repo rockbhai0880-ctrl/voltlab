@@ -1985,6 +1985,7 @@ export const PROFILE_FOR_CIRCUIT: Record<string, string[]> = {
   // Sensors
   'sen-b1': ['thermistor'],
   'sen-b2': ['photodetector', 'opamp', 'amplifier-config'],
+  'sen-b3': ['photodetector', 'opamp', 'comparator'],
   'sen-i1': ['wheatstone-bridge', 'instrumentation-amp'],
   'sen-i2': ['active-filter', 'adc'],
   'sen-i3': ['opamp', 'amplifier-config', 'adc'],
@@ -2010,6 +2011,7 @@ export const PROFILE_FOR_CIRCUIT: Record<string, string[]> = {
   'ana-b1': ['diode', 'rectifier'],
   'ana-b2': ['bjt', 'amplifier-ce'],
   'ana-b3': ['ic-regulator', 'regulator-linear', 'rectifier'],
+  'ana-b4': ['opamp', 'amplifier-config'],
   'ana-i1': ['bjt', 'amplifier-ce'],
   'ana-i2': ['opamp', 'amplifier-config'],
   'ana-i3': ['instrumentation-amp', 'opamp'],

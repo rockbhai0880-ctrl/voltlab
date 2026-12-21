@@ -9,6 +9,7 @@ import type { Kit, WBComp, WBRuntime, WBSolved } from './model';
 import { EXTRA_WIRING_SIZE, DIGITAL_KITS } from './electronicsData';
 import { IEC, IecDeviceTag, IecTermMark } from './IecSymbols';
 import { DigitalLibraryIcon, DigitalSchematicSymbol, DigitalWiringArt } from './DigitalSymbols';
+import { LedGlow } from './LedGlow';
 
 const LED_PALETTE: Record<string, string> = {
   'led-red': '#ef4444',
@@ -209,7 +210,7 @@ export function ElectronicSchematicSymbol({ comp, solved, runtime }: ArtProps) {
       return (
         <g>
           <IecDeviceTag x={0} y={-24} label={comp.label} anchor="middle" />
-          {lit && <circle cx={0} cy={0} r={22} fill={ledCol} fillOpacity={0.35} className="wb-bulb-glow" pointerEvents="none" />}
+          {lit && <LedGlow color={ledCol} r={22} hot />}
           <line x1={-44} y1={0} x2={-12} y2={0} stroke={dCol} strokeWidth={IEC.sw} />
           <line x1={12} y1={0} x2={44} y2={0} stroke={dCol} strokeWidth={IEC.sw} />
           <polygon points="-12,-13 -12,13 12,0" fill={lit ? ledCol : IEC.bg} fillOpacity={lit ? 0.75 : 1} stroke={dCol} strokeWidth={IEC.sw} />
@@ -679,7 +680,7 @@ export function ElectronicWiringArt({ comp, solved, runtime }: ArtProps) {
           <g>
             <line x1={-hw} y1={0} x2={-16} y2={0} stroke="#cbd5e1" strokeWidth={2.4} />
             <line x1={16} y1={0} x2={hw} y2={0} stroke="#cbd5e1" strokeWidth={2.4} />
-            {lit && <circle cx={0} cy={0} r={25} fill={ledCol} fillOpacity={0.38} className="wb-bulb-glow" pointerEvents="none" />}
+            {lit && <LedGlow color={ledCol} r={25} hot />}
             <circle cx={0} cy={0} r={16} fill={lit ? ledCol : '#1e293b'} fillOpacity={lit ? 0.95 : 0.7} stroke={ledCol} strokeWidth={2} />
             <text x={0} y={hh} textAnchor="middle" fontSize={8} fill={lit ? '#fef9c3' : '#e2e8f0'} fontFamily="var(--mono)">{comp.label} {lit ? 'ON' : 'OFF'}</text>
           </g>

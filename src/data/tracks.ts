@@ -173,6 +173,15 @@ export const TRACK_CIRCUITS: TrackCircuit[] = [
     topics: ['Sensor concept', 'Basic amplification'], fnTags: ['sensor', 'transimpedance', 'amplifier', 'op-amp'],
   },
   {
+    id: 'sen-b3', section: 'sensors', level: 'beginner', kind: 'trk-sen-ldr-led',
+    title: 'Light-Controlled LED (LDR Comparator)',
+    spec: '5 V DC · LDR + 10 kΩ divider · comparator · LED',
+    short: 'An LDR divider and a comparator switch an LED on when the light level crosses a set point.',
+    principle: 'The LDR forms the top leg of a divider with a 10 kΩ resistor. Bright light lowers the LDR resistance and raises the divider voltage. The comparator compares that voltage with the wiper of a threshold pot. When light is above the set point, the comparator output goes high and lights the LED.',
+    watch: ['Open the Environment panel and lower the light to 5 lux. The LED turns off.', 'Turn the threshold pot to change the switching point.', 'A comparator has no feedback, so the output snaps between the rails.'],
+    topics: ['Sensor concept', 'Voltage divider', 'Comparator threshold'], fnTags: ['sensor', 'ldr', 'comparator', 'threshold', 'led'],
+  },
+  {
     id: 'sen-i1', section: 'sensors', level: 'intermediate', kind: 'trk-sen-bridge',
     title: 'Bridge Sensor + Instrumentation Amplifier',
     spec: '±12 V · 10 mV bridge · gain 100',
@@ -375,6 +384,15 @@ export const TRACK_CIRCUITS: TrackCircuit[] = [
     principle: 'Rectified and smoothed DC enters a 78xx regulator. The regulator adjusts its pass element to hold 5 V on the output while the input and load vary.',
     watch: ['The regulator needs headroom: Vout + dropout.', 'An output capacitor improves stability.', 'Load current heats the regulator.'],
     topics: ['Semiconductor fundamentals', 'Diode rectification', 'Voltage regulation'], fnTags: ['regulator', 'power-supply', 'rectifier'],
+  },
+  {
+    id: 'ana-b4', section: 'analog', level: 'beginner', kind: 'trk-ana-noninv',
+    title: 'Non-Inverting Amplifier',
+    spec: '±12 V rails · gain +4 · high input impedance',
+    short: 'An op-amp with the input on the non-inverting pin amplifies without inverting the signal.',
+    principle: 'The pot sets an input voltage. Negative feedback holds the inverting input equal to the non-inverting input, so the output rises to keep the feedback divider balanced. Gain is 1 + Rf / Rin, set here to +4, and the output stays in phase with the input.',
+    watch: ['Output is in phase and larger than the input.', 'Input impedance is very high: the sensor sees almost no load.', 'Raise the input too far and the output clips at the supply rail.'],
+    topics: ['Op-amp ideal model', 'Virtual short', 'Non-inverting amplifier'], fnTags: ['op-amp', 'amplifier', 'feedback', 'non-inverting'],
   },
   {
     id: 'ana-i1', section: 'analog', level: 'intermediate', kind: 'trk-ana-emitter',

@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useMemo, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   BOX_SPEC,
   WIRE_COLORS,
@@ -41,6 +41,7 @@ import {
 import { ALL_EXTRA_KITS } from './electronicsData';
 import { ElectronicSchematicSymbol, ElectronicWiringArt } from './ElectronicSymbols';
 import { meterReading, type MeterMode } from './Instruments';
+import { smartWireGeometry, type RouteObstacle } from './routing';
 
 export interface TermRef extends WBTerminal {
   x: number;
@@ -62,6 +63,8 @@ interface Props {
   probes: WBTerminal[];
   meterMode?: MeterMode;
   gridOn: boolean;
+  gridStyle: 'dots' | 'lines';
+  snapStep: number;
   zoom: number;
   pan: { x: number; y: number };
   viewW: number;
@@ -1623,7 +1626,7 @@ function WiringArt({
 /* --------------------------------- canvas --------------------------------- */
 
 export function WorkbenchCanvas({
-  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, meterMode = 'V', gridOn, zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
+  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, meterMode = 'V', gridOn, gridStyle, snapStep, zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
   onCompPointerDown, onTermPointerDown, onWirePointerDown, onWireGripPointerDown, onWireEndPointerDown, onTermHover, onBgPointerDown, onBgPointerMove, onBgPointerUp, onWheel,
 }: Props) {
   const [hoverWire, setHoverWire] = useState<string | null>(null);
@@ -1640,6 +1643,46 @@ export function WorkbenchCanvas({
     Object.values(solved.analog).some((a) => a.active) ||
     Object.values(solved.digital).some((d) => d.active);
   const termPos = (compId: string, term: string) => termPosFor(project, compId, term, view);
+
+  /* Schematic wires with no manual bends use the obstacle-aware orthogonal router.
+     Wires keep their manual bends or explicit HV / VH route when the user sets them. */
+  const wireGeos = useMemo(() => {
+    const map = new Map<string, { pts: Pt[]; d: string; mid: Pt }>();
+    if (view !== 'schematic') return map;
+    const obstacles: RouteObstacle[] = project.components.map((c) => {
+      const s = BOX_SPEC[c.kit];
+      return { id: c.id, x: c.x, y: c.y, w: s.w + 8, h: s.h + 8 };
+    });
+    const usedNodes = new Set<string>();
+    for (const w of project.wires) {
+      const a = termPos(w.from.comp, w.from.term);
+      const b = termPos(w.to.comp, w.to.term);
+      if (!a || !b) continue;
+      const manual =
+        (w.bend ?? 0) !== 0 || (w.bendX ?? 0) !== 0 || (w.bendY ?? 0) !== 0 || (w.route ?? 'auto') !== 'auto';
+      const opts = { bendX: w.bendX ?? 0, bendY: w.bendY ?? 0, route: w.route ?? 'auto' as const };
+      const geo = manual
+        ? wireGeometry(a, b, w.bend ?? 0, opts)
+        : smartWireGeometry(a, b, {
+            obstacles,
+            excludeIds: [w.from.comp, w.to.comp],
+            usedNodes,
+            grid: snapStep,
+          }) ?? wireGeometry(a, b, 0, { bendX: 0, bendY: 0, route: 'auto' });
+      map.set(w.id, geo);
+      // Mark the path so later wires prefer open channels and do not stack on top of it.
+      for (let i = 1; i < geo.pts.length; i++) {
+        const p0 = geo.pts[i - 1];
+        const p1 = geo.pts[i];
+        const steps = Math.max(1, Math.round(Math.hypot(p1.x - p0.x, p1.y - p0.y) / 20));
+        for (let k = 0; k <= steps; k++) {
+          usedNodes.add(`${Math.round(p0.x + ((p1.x - p0.x) * k) / steps)},${Math.round(p0.y + ((p1.y - p0.y) * k) / steps)}`);
+        }
+      }
+    }
+    return map;
+  }, [project, view, snapStep]);
+
   const sorted = selected ? [...project.components].sort((a, b) => (a.id === selected ? 1 : 0) - (b.id === selected ? 1 : 0)) : project.components;
 
   // Compute automatic schematic junction dots where 3+ wire endpoints coincide or tee into a line
@@ -1657,7 +1700,7 @@ export function WorkbenchCanvas({
       const a = termPos(w.from.comp, w.from.term);
       const b = termPos(w.to.comp, w.to.term);
       if (!a || !b) continue;
-      const geo = wireGeometry(a, b, w.bend ?? 0);
+      const geo = wireGeos.get(w.id) ?? wireGeometry(a, b, w.bend ?? 0);
       wirePtsList.push(geo.pts);
       bump(geo.pts[0].x, geo.pts[0].y);
       bump(geo.pts[geo.pts.length - 1].x, geo.pts[geo.pts.length - 1].y);
@@ -1706,13 +1749,15 @@ export function WorkbenchCanvas({
       aria-label="Circuit Studio diagram. Drag parts, tap terminals to wire, and press switches to run."
     >
       <defs>
-        <pattern id="wbGrid" width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#9fb3c8" strokeOpacity="0.11" strokeWidth="0.9" />
+        <pattern id="wbGridFine" width={snapStep} height={snapStep} patternUnits="userSpaceOnUse">
+          {gridStyle === 'dots'
+            ? <circle cx={snapStep} cy={snapStep} r={0.9} fill="#b8c9dc" fillOpacity="0.4" />
+            : <path d={`M ${snapStep} 0 L 0 0 0 ${snapStep}`} fill="none" stroke="#9fb3c8" strokeOpacity="0.15" strokeWidth="0.9" />}
         </pattern>
-        <pattern id="wbGridBig" width="100" height="100" patternUnits="userSpaceOnUse">
-          <rect width="100" height="100" fill="url(#wbGrid)" />
-          <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#cbd5e1" strokeOpacity="0.21" strokeWidth="1.1" />
-          <path d="M -3 0 H 3 M 0 -3 V 3" fill="none" stroke="#e2e8f0" strokeOpacity="0.34" strokeWidth="1.2" />
+        <pattern id="wbGridCoarse" width={snapStep * 5} height={snapStep * 5} patternUnits="userSpaceOnUse">
+          {gridStyle === 'dots'
+            ? <circle cx={snapStep * 5} cy={snapStep * 5} r={1.7} fill="#dbe7f5" fillOpacity="0.56" />
+            : <path d={`M ${snapStep * 5} 0 L 0 0 0 ${snapStep * 5}`} fill="none" stroke="#cbd5e1" strokeOpacity="0.26" strokeWidth="1.1" />}
         </pattern>
         <linearGradient id="wbRail" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#b6c2ce" />
@@ -1793,7 +1838,10 @@ export function WorkbenchCanvas({
 
       <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
         {gridOn && view !== 'ar' && (
-          <rect x={-2400} y={-2400} width={7200} height={5600} fill="url(#wbGridBig)" pointerEvents="none" />
+          <g pointerEvents="none">
+            <rect x={-2400} y={-2400} width={7200} height={5600} fill="url(#wbGridFine)" />
+            <rect x={-2400} y={-2400} width={7200} height={5600} fill="url(#wbGridCoarse)" />
+          </g>
         )}
         {sch && (() => {
           const powerComps = project.components.filter((c) => c.kit === 'mcb' || c.kit === 'contactor' || c.kit === 'overload' || c.kit === 'motor');
@@ -1930,7 +1978,7 @@ export function WorkbenchCanvas({
             d = roundedPolyPath(pts, 5);
             mid = polylineMidpoint(pts);
           } else {
-            const geo = wireGeometry(a, b, wire.bend ?? 0, wireOpts);
+            const geo = wireGeos.get(wire.id) ?? wireGeometry(a, b, wire.bend ?? 0, wireOpts);
             d = geo.d;
             mid = geo.mid;
           }
@@ -1989,8 +2037,8 @@ export function WorkbenchCanvas({
 
         {/* snapped 20 px placement crosshair & orthogonal wire alignment guides */}
         {gridOn && (editing || wireStart) && hoverWorld && view !== 'ar' && (() => {
-          const sx = Math.round(hoverWorld.x / 20) * 20;
-          const sy = Math.round(hoverWorld.y / 20) * 20;
+          const sx = Math.round(hoverWorld.x / snapStep) * snapStep;
+          const sy = Math.round(hoverWorld.y / snapStep) * snapStep;
           const startPos = wireStart ? termPos(wireStart.comp, wireStart.term) : null;
           return (
             <g pointerEvents="none" opacity={wireStart ? 0.72 : 0.42}>
@@ -2012,7 +2060,7 @@ export function WorkbenchCanvas({
           const a = termPos(wireStart.comp, wireStart.term);
           if (!a) return null;
           const b = hoverTerm ? termPos(hoverTerm.comp, hoverTerm.term) : null;
-          const end = b ?? (hoverWorld ? { x: Math.round(hoverWorld.x / 20) * 20, y: Math.round(hoverWorld.y / 20) * 20, ox: undefined, oy: undefined } : null);
+          const end = b ?? (hoverWorld ? { x: Math.round(hoverWorld.x / snapStep) * snapStep, y: Math.round(hoverWorld.y / snapStep) * snapStep, ox: undefined, oy: undefined } : null);
           if (!end) return null;
           const d = wireGeometry(a, end, 0).d;
           return (
@@ -2163,7 +2211,7 @@ export function WorkbenchCanvas({
           const wireOpts = { bendX: wire.bendX ?? 0, bendY: wire.bendY ?? 0, route: wire.route ?? 'auto' };
           const mid = isWiring
             ? polylineMidpoint(buildDuctWirePts(a, b, wIdx, wire.color, fromComp?.kit, toComp?.kit, project.wires.length, wireOpts))
-            : wireGeometry(a, b, wire.bend ?? 0, wireOpts).mid;
+            : (wireGeos.get(wire.id)?.mid ?? wireGeometry(a, b, wire.bend ?? 0, wireOpts).mid);
           const drop = wireDropTerm ? termPos(wireDropTerm.comp, wireDropTerm.term) : null;
           return (
             <g>

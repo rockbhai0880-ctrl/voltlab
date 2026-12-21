@@ -347,6 +347,7 @@ export const DIGITAL_LIBRARY_GROUPS: LibraryGroup[] = [
       { key: 'gen-dc', kit: 'sig_source', title: 'DC Generator (G⎓)', sub: 'Rotary DC dynamo source', variant: 'dc-gen', props: { dcV: 24, ratedRpm: 1500 } },
       { key: 'gen-ac', kit: 'sig_source', title: 'AC Alternator (G~)', sub: 'Sine synchronous gen', variant: 'ac-gen', props: { vpp: 325, freqHz: 50, ratedRpm: 1500 } },
       { key: 'wf-sq', kit: 'sig_source', title: 'Square Wave Source', sub: '50% bipolar square', variant: 'sig-square', props: { vpp: 10, freqHz: 1000, dutyPct: 50, waveform: 'square' } },
+      { key: 'wf-pwm', kit: 'sig_source', title: 'PWM Generator', sub: 'Variable duty · 20 kHz', variant: 'sig-pulse', props: { vpp: 5, freqHz: 20000, dutyPct: 35, waveform: 'pulse' } },
       { key: 'wf-pls', kit: 'sig_source', title: 'Pulse Generator', sub: 'Adjustable duty PWM', variant: 'sig-pulse', props: { vpp: 5, freqHz: 500, dutyPct: 25, waveform: 'pulse' } },
       { key: 'wf-tri', kit: 'sig_source', title: 'Triangle Wave Source', sub: 'Linear ±Vpp triangle', variant: 'sig-triangle', props: { vpp: 10, freqHz: 1000, waveform: 'triangle' } },
       { key: 'wf-saw', kit: 'sig_source', title: 'Sawtooth Wave Source', sub: 'Ramp / sweep generator', variant: 'sig-sawtooth', props: { vpp: 10, freqHz: 1000, waveform: 'sawtooth' } },
@@ -363,6 +364,7 @@ export const DIGITAL_LIBRARY_GROUPS: LibraryGroup[] = [
     items: [
       { key: 'sw-spst', kit: 'el_switch', title: 'Toggle Switch (SPST)', sub: 'Manual ON / OFF 1–2', variant: 'el-switch', props: { switchClosed: false } },
       { key: 'sw-pb', kit: 'el_switch', title: 'Push Button (Tact)', sub: 'Momentary NO contact', variant: 'el-pushbutton', props: {} },
+      { key: 'sw-reed', kit: 'el_switch', title: 'Reed Switch', sub: 'Magnetic NO contact 1–2', variant: 'el-switch', props: { switchClosed: false } },
       { key: 'sw-dpdt', kit: 'el_switch', title: 'DPDT Switch', sub: '2-pole changeover 6-pin', variant: 'dpdt-switch', props: { dpdtPos: 0 } },
       { key: 'sw-rel', kit: 'el_switch', title: 'Relay (SPDT PCB)', sub: 'Coil A1/A2 → COM/NO/NC', variant: 'el-relay', props: { coilV: 12 } },
       { key: 'sw-fuse', kit: 'el_switch', title: 'Cartridge Fuse', sub: 'Glass fast-blow fuse', variant: 'el-fuse', props: { ratedA: 1.5 } },
