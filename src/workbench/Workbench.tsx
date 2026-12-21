@@ -379,6 +379,8 @@ export function Workbench({
   const [gridOn, setGridOn] = useState(true);
   const [gridStyle, setGridStyle] = useState<'dots' | 'lines'>('dots');
   const [snapStep, setSnapStep] = useState<10 | 20 | 40>(20);
+  const [symbolStd, setSymbolStd] = useState<'iec' | 'ansi'>('iec');
+  const [flowDir, setFlowDir] = useState<'conventional' | 'electron'>('conventional');
   const [soundOn, setSoundOn] = useState(initialSound);
   const [isFs, setIsFs] = useState(false);
   const [savedAt, setSavedAt] = useState('');
@@ -2173,6 +2175,24 @@ export function Workbench({
                 </div>
 
                 <div className="wb-pop-section">
+                  <span className="wb-kicker">SCHEMATIC LOOK</span>
+                  <div className="wb-pop-inline">
+                    <span>Symbols</span>
+                    <div className="wb-grid-seg" role="group" aria-label="Symbol standard">
+                      <button type="button" className={symbolStd === 'iec' ? 'on' : ''} onClick={() => setSymbolStd('iec')}>IEC box</button>
+                      <button type="button" className={symbolStd === 'ansi' ? 'on' : ''} onClick={() => setSymbolStd('ansi')}>ANSI zigzag</button>
+                    </div>
+                  </div>
+                  <div className="wb-pop-inline">
+                    <span>Flow</span>
+                    <select value={flowDir} onChange={(e) => setFlowDir(e.target.value as 'conventional' | 'electron')} aria-label="Current flow direction">
+                      <option value="conventional">Conventional (+ → −)</option>
+                      <option value="electron">Electron (− → +)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="wb-pop-section">
                   <span className="wb-kicker">FILE</span>
                   <button type="button" onClick={() => { loadTemplate('blank'); setNavMenu(null); }}>
                     <Plus size={14} /> New Blank Sheet
@@ -2203,7 +2223,55 @@ export function Workbench({
         </nav>
       </header>
 
-      {/* Top Row 2: Action Bar (Undo / Redo / Run / Save / Duplicate / Delete / Rotate / contextual Edit) */}
+      {/* Quick edit for the selected part: sweep a value and watch the circuit react live. */}
+      {activeComp && !editOpen && (() => {
+        const c = activeComp;
+        if (c.kit === 'resistor') {
+          const r = c.props.resistance ?? 1000;
+          const t = Math.max(0, Math.min(100, Math.round((Math.log10(Math.max(10, r) / 100) / 4) * 100)));
+          return (
+            <div className="wb-quickedit" role="group" aria-label="Quick edit">
+              <span>{c.label} · R</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={t}
+                aria-label="Quick resistance"
+                onChange={(e) => {
+                  const v = Math.round(100 * Math.pow(10, (Number(e.target.value) / 100) * 4));
+                  liveProps(c.id, { resistance: v });
+                }}
+              />
+              <b>{r >= 1_000_000 ? `${(r / 1_000_000).toFixed(1)} MΩ` : r >= 1000 ? `${(r / 1000).toFixed(1)} kΩ` : `${Math.round(r)} Ω`}</b>
+              <button type="button" onClick={() => setEditOpen(true)}>Edit…</button>
+            </div>
+          );
+        }
+        if (c.kit === 'dc_supply' && c.variant !== 'ac-func') {
+          const v = c.props.dcV ?? 5;
+          return (
+            <div className="wb-quickedit" role="group" aria-label="Quick edit">
+              <span>{c.label} · V</span>
+              <input
+                type="range"
+                min={1}
+                max={48}
+                step={0.5}
+                value={v}
+                aria-label="Quick supply voltage"
+                onChange={(e) => liveProps(c.id, { dcV: Number(e.target.value) })}
+              />
+              <b>{v.toFixed(1)} V</b>
+              <button type="button" onClick={() => setEditOpen(true)}>Edit…</button>
+            </div>
+          );
+        }
+        return null;
+      })()}
+
+      {/* Bottom action dock (Undo / Redo / Run / Save / Duplicate / Delete / Rotate / contextual Edit) */}
       <div className="wb-actionbar" role="toolbar" aria-label="Circuit actions">
         <button type="button" className="wb-act-btn" onClick={undo} disabled={pastRef.current.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo">
           <Undo2 size={14} /><span>Undo</span>
@@ -2424,6 +2492,8 @@ export function Workbench({
               gridOn={gridOn}
               gridStyle={gridStyle}
               snapStep={snapStep}
+              symbolStd={symbolStd}
+              flowDir={flowDir}
               zoom={zoom}
               pan={pan}
               viewW={viewNow().w}

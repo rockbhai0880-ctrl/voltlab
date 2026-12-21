@@ -14,7 +14,7 @@ export const IEC = {
   live: '#ff6b6b',     // Energized phase conductor · red = danger / power
   neutral: '#60a5fa',  // Neutral conductor · blue = return / cool
   pe: '#4ade80',       // Protective earth · green = safety earth
-  bg: '#171c24',       // Drafting sheet background (slate, like modern EDA tools)
+  bg: '#0b0d10',       // High-contrast black drafting stage (thin coloured wires pop)
   closed: '#4ade80',   // Active closed contact
   trip: '#f87171',     // Tripped / fault / blown
   sw: 2.1,
@@ -56,13 +56,15 @@ export function IecDeviceTag({
   if (vertical) {
     return (
       <text
+        className="wb-ref"
         transform={`translate(${x} ${y}) rotate(-90)`}
         textAnchor="middle"
         fontSize={10.5}
         fill={color}
-        fontFamily="var(--mono)"
+        fontFamily="Georgia, 'Times New Roman', serif"
+        fontStyle="italic"
         fontWeight={700}
-        letterSpacing="0.03em"
+        letterSpacing="0.02em"
         pointerEvents="none"
       >
         {label}
@@ -71,12 +73,14 @@ export function IecDeviceTag({
   }
   return (
     <text
+      className="wb-ref"
       x={x}
       y={y}
       textAnchor={anchor}
       fontSize={10.5}
       fill={color}
-      fontFamily="var(--mono)"
+      fontFamily="Georgia, 'Times New Roman', serif"
+      fontStyle="italic"
       fontWeight={700}
       letterSpacing="0.02em"
       pointerEvents="none"

@@ -65,6 +65,8 @@ interface Props {
   gridOn: boolean;
   gridStyle: 'dots' | 'lines';
   snapStep: number;
+  symbolStd: 'iec' | 'ansi';
+  flowDir: 'conventional' | 'electron';
   zoom: number;
   pan: { x: number; y: number };
   viewW: number;
@@ -727,6 +729,7 @@ function SchematicLineArt({
   project,
   probes,
   meterMode,
+  symbolStd,
 }: {
   comp: WBComp;
   solved: WBSolved;
@@ -734,6 +737,7 @@ function SchematicLineArt({
   project: WBProject;
   probes?: WBTerminal[];
   meterMode?: MeterMode;
+  symbolStd: 'iec' | 'ansi';
 }) {
   const id = comp.id;
   const coilOn = !!solved.coils[id];
@@ -911,7 +915,7 @@ function SchematicLineArt({
     }
     default:
       if (ALL_EXTRA_KITS.includes(comp.kit)) {
-        return <ElectronicSchematicSymbol comp={comp} solved={solved} runtime={runtime} />;
+        return <ElectronicSchematicSymbol comp={comp} solved={solved} runtime={runtime} symbolStd={symbolStd} />;
       }
       return <InstrumentArt comp={comp} solved={solved} wiring={false} project={project} probes={probes} meterMode={meterMode} />;
   }
@@ -1626,7 +1630,7 @@ function WiringArt({
 /* --------------------------------- canvas --------------------------------- */
 
 export function WorkbenchCanvas({
-  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, meterMode = 'V', gridOn, gridStyle, snapStep, zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
+  project, runtime, solved, view, editing, selected, selectedWire, wireColor, wireStart, hoverWorld, hoverTerm, probes, meterMode = 'V', gridOn, gridStyle, snapStep, symbolStd = 'iec', flowDir = 'conventional', zoom, pan, viewW, viewH, svgRef, wireDropTerm, tankLevel = 22, tankDrain = false, timerLeft,
   onCompPointerDown, onTermPointerDown, onWirePointerDown, onWireGripPointerDown, onWireEndPointerDown, onTermHover, onBgPointerDown, onBgPointerMove, onBgPointerUp, onWheel,
 }: Props) {
   const [hoverWire, setHoverWire] = useState<string | null>(null);
@@ -1643,6 +1647,9 @@ export function WorkbenchCanvas({
     Object.values(solved.analog).some((a) => a.active) ||
     Object.values(solved.digital).some((d) => d.active);
   const termPos = (compId: string, term: string) => termPosFor(project, compId, term, view);
+  // Current dots move faster when a motor draws more current.
+  const maxMotorA = Math.max(0, ...Object.values(solved.motors).filter((m) => m.on).map((m) => m.current));
+  const flowSec = maxMotorA > 0 ? Math.max(0.35, Math.min(1.4, 8 / (maxMotorA + 4))) : 1.1;
 
   /* Schematic wires with no manual bends use the obstacle-aware orthogonal router.
      Wires keep their manual bends or explicit HV / VH route when the user sets them. */
@@ -1751,13 +1758,13 @@ export function WorkbenchCanvas({
       <defs>
         <pattern id="wbGridFine" width={snapStep} height={snapStep} patternUnits="userSpaceOnUse">
           {gridStyle === 'dots'
-            ? <circle cx={snapStep} cy={snapStep} r={0.9} fill="#b8c9dc" fillOpacity="0.4" />
-            : <path d={`M ${snapStep} 0 L 0 0 0 ${snapStep}`} fill="none" stroke="#9fb3c8" strokeOpacity="0.15" strokeWidth="0.9" />}
+            ? <circle cx={snapStep} cy={snapStep} r={0.8} fill="#b8c9dc" fillOpacity="0.24" />
+            : <path d={`M ${snapStep} 0 L 0 0 0 ${snapStep}`} fill="none" stroke="#9fb3c8" strokeOpacity="0.08" strokeWidth="0.8" />}
         </pattern>
         <pattern id="wbGridCoarse" width={snapStep * 5} height={snapStep * 5} patternUnits="userSpaceOnUse">
           {gridStyle === 'dots'
-            ? <circle cx={snapStep * 5} cy={snapStep * 5} r={1.7} fill="#dbe7f5" fillOpacity="0.56" />
-            : <path d={`M ${snapStep * 5} 0 L 0 0 0 ${snapStep * 5}`} fill="none" stroke="#cbd5e1" strokeOpacity="0.26" strokeWidth="1.1" />}
+            ? <circle cx={snapStep * 5} cy={snapStep * 5} r={1.5} fill="#dbe7f5" fillOpacity="0.34" />
+            : <path d={`M ${snapStep * 5} 0 L 0 0 0 ${snapStep * 5}`} fill="none" stroke="#cbd5e1" strokeOpacity="0.14" strokeWidth="1" />}
         </pattern>
         <linearGradient id="wbRail" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#b6c2ce" />
@@ -1988,8 +1995,14 @@ export function WorkbenchCanvas({
           const isSelected = selectedWire === wire.id;
           const isTraced = traceWireId === wire.id;
           const dimOther = !!traceWireId && !isTraced;
+          // Voltage-to-colour for DC / analog nodes: positive = green, 0 V = gray, negative = red.
+          const wRoot = solved.roots[termKey(wire.from.comp, wire.from.term)];
+          const vNode = wRoot !== undefined ? solved.nodeV[wRoot] : undefined;
+          const vCol = view === 'schematic' && state !== 'off' && vNode !== undefined
+            ? (Math.abs(vNode) < 0.05 ? '#94a3b8' : vNode > 0 ? '#22c55e' : '#ef4444')
+            : null;
           const lineStroke = view === 'schematic'
-            ? (state === 'live' ? IEC.live : state === 'neutral' ? IEC.neutral : wire.color === 'pe' ? IEC.pe : '#9aa6b5')
+            ? (vCol ?? (state === 'live' ? IEC.live : state === 'neutral' ? IEC.neutral : wire.color === 'pe' ? IEC.pe : '#94a3b8'))
             : col.stroke;
           const traceText = `${wire.label || `W${wire.number}`} · ${fromComp?.label ?? wire.from.comp}:${wire.from.term} → ${toComp?.label ?? wire.to.comp}:${wire.to.term}${wire.sizeMm2 ? ` · ${wire.sizeMm2}mm²` : ''}`;
           return (
@@ -1999,8 +2012,17 @@ export function WorkbenchCanvas({
               {wire.color === 'pe' && view !== 'schematic' && <path d={d} fill="none" stroke="#facc15" strokeWidth={1.3} strokeDasharray="6 6" strokeLinecap="butt" />}
               {state !== 'off' && (
                 <>
-                  <path d={d} fill="none" stroke={rawState === 'live' ? IEC.live : IEC.neutral} strokeWidth={view === 'schematic' ? 5.5 : 6.2} strokeLinecap="round" opacity={0.16} />
-                  <path d={d} fill="none" stroke="#ffffff" strokeWidth={1.2} strokeLinecap="round" opacity={0.85} strokeDasharray="2 18" className="wb-current-dash" />
+                  <path d={d} fill="none" stroke={lineStroke} strokeWidth={view === 'schematic' ? 5.5 : 6.2} strokeLinecap="round" opacity={0.16} />
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#facc15"
+                    strokeWidth={view === 'schematic' ? 2.8 : 3.2}
+                    strokeLinecap="round"
+                    strokeDasharray="0.1 16"
+                    className={`wb-current-dots ${flowDir === 'electron' ? 'rev' : ''}`}
+                    style={{ animationDuration: `${flowSec}s` }}
+                  />
                 </>
               )}
               {(isSelected || isTraced) && (
@@ -2032,7 +2054,7 @@ export function WorkbenchCanvas({
 
         {/* automatic IEC junction dots at branch nodes */}
         {sch && junctions.map((j, i) => (
-          <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.6} fill={IEC.ink} pointerEvents="none" />
+          <circle key={`j-${i}`} cx={j.x} cy={j.y} r={3.5} fill={IEC.ink} pointerEvents="none" />
         ))}
 
         {/* snapped 20 px placement crosshair & orthogonal wire alignment guides */}
@@ -2097,7 +2119,7 @@ export function WorkbenchCanvas({
                 {/* Generous transparent hit-box so grabbing thin IEC symbols works reliably on mouse & touch */}
                 <rect x={-spec.w / 2 - 6} y={-spec.h / 2 - 6} width={spec.w + 12} height={spec.h + 12} rx={6} fill="transparent" />
                 {artMode === 'schematic'
-                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} probes={probes} meterMode={meterMode} />
+                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} probes={probes} meterMode={meterMode} symbolStd={symbolStd} />
                   : <WiringArt comp={comp} solved={solved} runtime={runtime} timerLeft={timerLeft} project={project} probes={probes} meterMode={meterMode} />}
               </g>
             </g>

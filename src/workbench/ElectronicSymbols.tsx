@@ -52,7 +52,7 @@ const resistorBands = (ohm: number): [string, string, string] => {
    1. SCHEMATIC LINE ART (Aligned to extraTerminalDefs coordinates)
    ============================================================================ */
 
-export function ElectronicSchematicSymbol({ comp, solved, runtime }: ArtProps) {
+export function ElectronicSchematicSymbol({ comp, solved, runtime, symbolStd = 'iec' }: ArtProps & { symbolStd?: 'iec' | 'ansi' }) {
   if (DIGITAL_KITS.includes(comp.kit)) {
     return <DigitalSchematicSymbol comp={comp} solved={solved} runtime={runtime} />;
   }
@@ -113,7 +113,18 @@ export function ElectronicSchematicSymbol({ comp, solved, runtime }: ArtProps) {
           <IecDeviceTag x={0} y={-22 - (hasWiper ? 20 : 0)} label={comp.label} anchor="middle" />
           <line x1={-48} y1={0} x2={-26} y2={0} stroke={col} strokeWidth={IEC.sw} />
           <line x1={26} y1={0} x2={48} y2={0} stroke={col} strokeWidth={IEC.sw} />
-          <rect x={-26} y={-9} width={52} height={18} fill={IEC.bg} stroke={col} strokeWidth={IEC.sw} />
+          {symbolStd === 'ansi' ? (
+            <path
+              d="M -26 0 L -22 -9 L -14 9 L -6 -9 L 2 9 L 10 -9 L 18 9 L 22 -9 L 26 0"
+              fill="none"
+              stroke={col}
+              strokeWidth={IEC.sw}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : (
+            <rect x={-26} y={-9} width={52} height={18} fill={IEC.bg} stroke={col} strokeWidth={IEC.sw} />
+          )}
           {hasWiper && (
             <g>
               <line x1={0} y1={-36} x2={0} y2={-13} stroke="#38bdf8" strokeWidth={1.9} />
