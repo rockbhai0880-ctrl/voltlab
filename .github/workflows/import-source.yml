@@ -3,6 +3,7 @@
 # sync 2: hide unused auxiliary symbols in example schematics
 # sync 3: learning tracks - 7 sections x 3 levels, 54 built-in circuits, function tags
 # sync 4: power supplies section (9 circuits), 64 standard device profiles, sensor environment controls
+# sync 5: smart orthogonal routing, multi-add library panel, grid styles + snap, LED glow, 65 circuits, 5 new parts
 name: Import source
 on:
   push:
