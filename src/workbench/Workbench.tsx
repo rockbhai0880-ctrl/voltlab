@@ -144,6 +144,9 @@ const LIB_CATEGORY_COLOR: Record<string, string> = {
   measurement: '#38bdf8',
   dc_machines: '#f472b6',
   analog: '#fb923c',
+  lib_esl: '#34d399',
+  lib_ssvg: '#60a5fa',
+  lib_ctikz: '#f472b6',
 };
 const libGroupColor = (key: string) => LIBRARY.find((g) => g.items.some((i) => i.key === key))?.key ?? '';
 const libItemColor = (key: string) => LIB_CATEGORY_COLOR[libGroupColor(key)] ?? '#93c5fd';
@@ -161,7 +164,7 @@ function isValidProject(value: unknown): value is WBProject {
   return typeof v.name === 'string' && Array.isArray(v.components) && Array.isArray(v.wires);
 }
 
-const VALID_KITS: Kit[] = ['supply', 'mcb', 'contactor', 'overload', 'pushbutton', 'lamp', 'motor', 'fuse', 'multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer', ...ALL_EXTRA_KITS];
+const VALID_KITS: Kit[] = ['supply', 'mcb', 'contactor', 'overload', 'pushbutton', 'lamp', 'motor', 'fuse', 'multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer', ...ALL_EXTRA_KITS, 'lib_symbol'];
 const INSTRUMENT_KITS: Kit[] = ['multimeter', 'oscilloscope', 'clampmeter', 'logicanalyzer'];
 const isInstrument = (kit: Kit) => INSTRUMENT_KITS.includes(kit);
 

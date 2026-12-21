@@ -1,6 +1,7 @@
 /* Circuit Studio data model and circuit solver. */
 
 import { EXTRA_BOX_SPEC, EXTRA_LABEL_PREFIX, EXTRA_LIBRARY_GROUPS, extraTerminalDefs } from './electronicsData';
+import { SYMBOL_LIBRARY_GROUPS } from './symbolLibraries/catalog';
 import { sensorResistanceOhm, solveAnalogNetwork, type AnalogReading } from './analogSolver';
 import { solveDigitalNetwork, type DigitalReading } from './digitalSolver';
 import { trackExampleProject } from './trackExamples';
@@ -44,7 +45,8 @@ export type Kit =
   | 'digital_io'
   | 'flipflop'
   | 'digital_msi'
-  | 'digital_display';
+  | 'digital_display'
+  | 'lib_symbol';
 
 export type AuxType = 'none' | '1NO' | '1NO1NC' | '2NO2NC';
 export type PhaseLabel = 'L1' | 'L2' | 'L3';
@@ -414,6 +416,7 @@ export const BOX_SPEC: Record<Kit, BoxSpec> = {
   oscilloscope: { w: 176, h: 124 },
   clampmeter: { w: 116, h: 140 },
   logicanalyzer: { w: 156, h: 112 },
+  lib_symbol: { w: 96, h: 96 },
   ...EXTRA_BOX_SPEC,
 } as Record<Kit, BoxSpec>;
 
@@ -533,6 +536,7 @@ export const LIBRARY: LibraryGroup[] = [
     ],
   },
   ...EXTRA_LIBRARY_GROUPS,
+  ...SYMBOL_LIBRARY_GROUPS,
 ];
 
 export function itemFor(key: string): LibraryItem {

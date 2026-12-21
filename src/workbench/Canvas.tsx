@@ -40,6 +40,7 @@ import {
 } from './IecSymbols';
 import { ALL_EXTRA_KITS } from './electronicsData';
 import { ElectronicSchematicSymbol, ElectronicWiringArt } from './ElectronicSymbols';
+import { LibrarySymbolArt } from './symbolLibraries/SymbolLibraryArt';
 import { meterReading, type MeterMode } from './Instruments';
 import { smartWireGeometry, type RouteObstacle } from './routing';
 
@@ -746,6 +747,7 @@ function SchematicLineArt({
   const pressed = !!runtime.pressed[id];
   const parts = project.sch?.parts ?? {};
   const terms = project.sch?.terms ?? {};
+  if (comp.kit === 'lib_symbol') return <LibrarySymbolArt comp={comp} />;
 
   switch (comp.kit) {
     case 'supply': {
@@ -1173,6 +1175,7 @@ function WiringArt({
   const motor = solved.motors[id];
   const lampOn = !!solved.lamps[id];
   const pressed = !!runtime.pressed[id];
+  if (comp.kit === 'lib_symbol') return <LibrarySymbolArt comp={comp} />;
 
   switch (comp.kit) {
     case 'supply': {

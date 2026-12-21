@@ -66,6 +66,7 @@ export const EXTRA_LABEL_PREFIX: Record<Kit, string> = {
   daq_block: 'DAQ',
   dc_machine: 'DCM',
   dc_part: 'DC',
+  lib_symbol: 'SYM',
   ...DIGITAL_LABEL_PREFIX,
 } as Record<Kit, string>;
 
@@ -86,6 +87,7 @@ export const EXTRA_BOX_SPEC: Record<string, { w: number; h: number }> = {
   daq_block: { w: 128, h: 104 },
   dc_machine: { w: 136, h: 132 },
   dc_part: { w: 114, h: 94 },
+  lib_symbol: { w: 96, h: 96 },
   ...DIGITAL_BOX_SPEC,
 };
 
@@ -106,6 +108,7 @@ export const EXTRA_WIRING_SIZE: Record<string, { w: number; h: number }> = {
   daq_block: { w: 120, h: 92 },
   dc_machine: { w: 138, h: 130 },
   dc_part: { w: 108, h: 82 },
+  lib_symbol: { w: 96, h: 96 },
   ...DIGITAL_WIRING_SIZE,
 };
 

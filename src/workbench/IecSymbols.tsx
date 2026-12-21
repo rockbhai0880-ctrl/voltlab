@@ -4,6 +4,7 @@ import type { CSSProperties } from 'react';
 import type { Kit } from './model';
 import { ALL_EXTRA_KITS } from './electronicsData';
 import { ExtraLibraryIcon } from './ElectronicSymbols';
+import { VendorSymbolIcon } from './symbolLibraries/SymbolLibraryArt';
 
 export const IEC = {
   ink: '#f2f7fd',      // Symbol ink — near-white for strong contrast on the slate sheet
@@ -555,6 +556,9 @@ export function IecEarth({ x = 0, y = 0, color = IEC.pe }: { x?: number; y?: num
 
 /** Clean miniature IEC schematic icon for the Component Library tray (no CSS boxes!). */
 export function LibrarySymbolIcon({ kit, variant }: { kit: Kit; variant: string }) {
+  if (kit === 'lib_symbol') {
+    return <VendorSymbolIcon variant={variant} />;
+  }
   if (ALL_EXTRA_KITS.includes(kit)) {
     return <ExtraLibraryIcon kit={kit} variant={variant} className="wb-lib-svg" />;
   }

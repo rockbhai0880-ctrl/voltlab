@@ -2184,3 +2184,9 @@
 @media (max-width: 720px) {
   .wb-env-panel { right: 8px; top: 8px; width: min(300px, calc(100% - 16px)); }
 }
+
+/* Vendored symbol libraries: dark-stage ink and background cut-outs */
+.wb-lib-vendor-svg {
+  color: #e6edf3;
+  --wb-sym-hole: #0b0d10;
+}

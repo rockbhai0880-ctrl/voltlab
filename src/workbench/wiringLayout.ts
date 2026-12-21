@@ -51,6 +51,7 @@ export const WIRING_SIZE: Record<Kit, { w: number; h: number }> = {
   oscilloscope: { w: 142, h: 98 },
   clampmeter: { w: 92, h: 112 },
   logicanalyzer: { w: 128, h: 88 },
+  lib_symbol: { w: 96, h: 96 },
   ...EXTRA_WIRING_SIZE,
 } as Record<Kit, { w: number; h: number }>;
 
@@ -160,7 +161,7 @@ export function computeWiringLayout(project: WBProject): Map<string, WiringPlace
   );
   const extraBoard = comps.filter(
     (c) =>
-      extraSet.has(c.kit) &&
+      (extraSet.has(c.kit) || c.kit === 'lib_symbol') &&
       c.kit !== 'dc_supply' &&
       c.kit !== 'sig_source' &&
       c.kit !== 'gnd' &&
