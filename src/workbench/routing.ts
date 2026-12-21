@@ -135,16 +135,37 @@ export function smartWireGeometry(
   const dbx = DIRS[dirB][0];
   const dby = DIRS[dirB][1];
 
-  const pickStub = (end: RouteEnd, dx: number, dy: number): RoutePoint => {
-    const dists = [24, 44, 64, 84];
+  // Short straight link when two facing pins sit on the same grid line (stacked parts).
+  const facingStraight =
+    Math.abs(a.x - b.x) < 0.6 && Math.abs(a.y - b.y) >= 0.6 && (a.oy ?? 0) * (b.y - a.y) > 0 && (b.oy ?? 0) * (a.y - b.y) > 0
+    || Math.abs(a.y - b.y) < 0.6 && Math.abs(a.x - b.x) >= 0.6 && (a.ox ?? 0) * (b.x - a.x) > 0 && (b.ox ?? 0) * (a.x - b.x) > 0;
+  if (facingStraight) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 4));
+    let clear = true;
+    for (let i = 1; i < steps; i++) {
+      const x = a.x + ((b.x - a.x) * i) / steps;
+      const y = a.y + ((b.y - a.y) * i) / steps;
+      if (blockedByBox(x, y)) { clear = false; break; }
+    }
+    if (clear) {
+      const pts = [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
+      return { pts, d: roundedPolyPath(pts, 0), mid: polylineMidpoint(pts) };
+    }
+  }
+
+  // A stub must not run past the other terminal when the gap between two parts is small.
+  const pickStub = (end: RouteEnd, dx: number, dy: number, other: RouteEnd): RoutePoint => {
+    const ahead = (other.x - end.x) * dx + (other.y - end.y) * dy;
+    const maxD = ahead > 4 ? Math.max(8, Math.min(24, ahead * 0.45)) : 24;
+    const dists = [24, 44, 64, 84].map((d) => Math.min(d, maxD));
     for (const dist of dists) {
       const p = { x: end.x + dx * dist, y: end.y + dy * dist };
       if (!blockedByBox(p.x, p.y)) return p;
     }
-    return { x: end.x + dx * 24, y: end.y + dy * 24 };
+    return { x: end.x + dx * dists[0], y: end.y + dy * dists[0] };
   };
-  const sa = pickStub(a, dax, day);
-  const sb = pickStub(b, dbx, dby);
+  const sa = pickStub(a, dax, day, b);
+  const sb = pickStub(b, dbx, dby, a);
 
   const minX = Math.floor((Math.min(a.x, b.x, sa.x, sb.x) - margin) / G) * G;
   const maxX = Math.ceil((Math.max(a.x, b.x, sa.x, sb.x) + margin) / G) * G;

@@ -8,6 +8,7 @@ interface Def {
   key: string;
   x: number;
   y: number;
+  rotation?: number;
   props?: Partial<WBCompProps>;
   label?: string;
   tag?: string;
@@ -21,6 +22,7 @@ function build(title: string, note: string, defs: Def[], links: Link[]): WBProje
     const comp: WBComp = {
       ...seed,
       id: d.id,
+      rotation: d.rotation ?? seed.rotation,
       props: { ...seed.props, ...(d.props ?? {}) },
       ...(d.label ? { label: d.label } : {}),
       ...(d.tag ? { tag: d.tag } : {}),
@@ -76,25 +78,35 @@ const BUILDERS: Record<string, (title: string, note: string) => WBProject> = {
     [['i2v', 'OUT'], ['disp', 'IN+']],
     [['ps', 'GND'], ['disp', 'IN-'], 'blue'],
   ]),
+  /* Textbook layout: two vertical dividers, short ground symbols instead of a long return wire,
+     a +5 V flag on each branch, and the LED leg straight to the right of the comparator. */
   'trk-sen-ldr-led': (title, note) => build(title, note, [
-    { id: 'ps', key: 'ps-single', x: 140, y: 300, props: { dcV: 5 } },
-    { id: 'ldr', key: 'sen-ldr', x: 320, y: 180, props: { lightLux: 500 }, tag: 'LDR' },
-    { id: 'r1', key: 'ana-res', x: 320, y: 400, props: { resistance: 10000 }, tag: 'R1 10 kΩ' },
-    { id: 'pot', key: 'ana-pot', x: 320, y: 580, props: { resistance: 10000, positionPct: 40 }, tag: 'THRESHOLD' },
-    { id: 'cmp', key: 'ana-cmp', x: 560, y: 300, props: { dcV: 5, negV: 0, idealRails: true }, tag: 'COMPARATOR' },
-    { id: 'rled', key: 'ana-res', x: 760, y: 260, props: { resistance: 220 }, tag: 'R LED 220 Ω' },
-    { id: 'led', key: 'ana-led', x: 900, y: 260, props: { zenerV: 2.0, ledColor: 'green' }, tag: 'LIGHT OK' },
+    { id: 'vcc1', key: 'src-vcc', x: 320, y: 90, props: { dcV: 5 }, tag: '5 V' },
+    { id: 'ldr', key: 'sen-ldr', x: 320, y: 220, rotation: 90, props: { lightLux: 500 }, tag: 'LDR' },
+    { id: 'r1', key: 'ana-res', x: 320, y: 400, rotation: 90, props: { resistance: 10000 }, tag: 'R1 10 kΩ' },
+    { id: 'g1', key: 'src-gnd', x: 320, y: 520 },
+    { id: 'vcc2', key: 'src-vcc', x: 470, y: 380, props: { dcV: 5 }, tag: '5 V' },
+    { id: 'pot', key: 'ana-pot', x: 470, y: 490, rotation: 90, props: { resistance: 10000, positionPct: 40 }, tag: 'THRESHOLD' },
+    { id: 'g2', key: 'src-gnd', x: 470, y: 620 },
+    { id: 'vcc3', key: 'src-vcc', x: 640, y: 150, props: { dcV: 5 }, tag: '5 V' },
+    { id: 'cmp', key: 'ana-cmp', x: 640, y: 300, props: { dcV: 5, negV: 0, idealRails: true }, tag: 'COMPARATOR' },
+    { id: 'g3', key: 'src-gnd', x: 640, y: 440 },
+    { id: 'rled', key: 'ana-res', x: 800, y: 300, props: { resistance: 220 }, tag: 'R LED 220 Ω' },
+    { id: 'led', key: 'ana-led', x: 940, y: 300, props: { zenerV: 2.0, ledColor: 'green' }, tag: 'LIGHT OK' },
+    { id: 'g4', key: 'src-gnd', x: 1040, y: 300, rotation: 270 },
   ], [
-    [['ps', 'VCC'], ['ldr', '1']],
+    [['vcc1', 'OUT'], ['ldr', '1']],
     [['ldr', '2'], ['r1', '1']],
-    [['r1', '2'], ['ps', 'GND'], 'blue'],
+    [['r1', '2'], ['g1', 'GND'], 'blue'],
     [['ldr', '2'], ['cmp', 'IN+']],
-    [['ps', 'VCC'], ['pot', '1']],
-    [['ps', 'GND'], ['pot', '2'], 'blue'],
+    [['vcc2', 'OUT'], ['pot', '1']],
+    [['pot', '2'], ['g2', 'GND'], 'blue'],
     [['pot', 'W'], ['cmp', 'IN-']],
+    [['vcc3', 'OUT'], ['cmp', 'V+']],
+    [['cmp', 'V-'], ['g3', 'GND'], 'blue'],
     [['cmp', 'OUT'], ['rled', '1']],
     [['rled', '2'], ['led', 'A']],
-    [['led', 'K'], ['ps', 'GND'], 'blue'],
+    [['led', 'K'], ['g4', 'GND'], 'blue'],
   ]),
   'trk-sen-bridge': (title, note) => build(title, note, [
     { id: 'ps', key: 'ps-dual', x: 140, y: 300, props: { dcV: 12, negV: -12 } },

@@ -83,6 +83,7 @@ import { Panel3D } from './Panel3D';
 import { LibrarySymbolIcon } from './IecSymbols';
 import { ClampMeter, LogicAnalyzer, Multimeter, Oscilloscope, meterReading, type MeterMode } from './Instruments';
 import { nearestTerm, schTerms } from './schematic';
+import { elkLayoutProject } from './elkLayout';
 import { runDrc } from './drc';
 import { ensureAudio, playSound, setSoundEnabled, type SoundName } from './sound';
 import { cloudSet } from '../lib/progress';
@@ -1988,10 +1989,17 @@ export function Workbench({
   const isEditing = mode === 'edit';
   const selectedPorts = activeComp ? terminalDefs(activeComp) : [];
 
-  const autoAlign = () => {
-    commit((p) => autoAlignProject(p, snapStep));
-    fitFor(projectRef.current, orientation);
-    notify(`Aligned parts on the ${snapStep} px grid · wires tidied`);
+  const autoAlign = async () => {
+    const base = projectRef.current;
+    let next: WBProject;
+    try {
+      next = await elkLayoutProject(base, snapStep);
+    } catch {
+      next = autoAlignProject(base, snapStep);
+    }
+    commit(() => next);
+    fitFor(next, orientation);
+    notify('Auto layout: parts placed and wires tidied');
     playSound('click');
   };
 
@@ -2148,8 +2156,8 @@ export function Workbench({
                           </div>
                         </div>
                       )}
-                      <button type="button" onClick={() => { autoAlign(); setNavMenu(null); }}>
-                        <LayoutGrid size={14} /> Auto-Align Parts
+                      <button type="button" onClick={() => { void autoAlign(); setNavMenu(null); }}>
+                        <LayoutGrid size={14} /> Auto-Layout Parts (ELK)
                       </button>
                       <button type="button" onClick={() => { changeOrientation(orientation === 'landscape' ? 'portrait' : 'landscape'); setNavMenu(null); }}>
                         {orientation === 'landscape' ? <Smartphone size={14} /> : <Monitor size={14} />} {orientation === 'landscape' ? 'Portrait Sheet' : 'Landscape Sheet'}

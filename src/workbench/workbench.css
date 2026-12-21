@@ -1894,7 +1894,9 @@
   .wb-head { height: 46px; padding: 0 8px; gap: 6px; }
   .wb-back-btn { padding: 0 8px; }
   .wb-back-btn span { display: none; }
-  .wb-project-name { font-size: 13.5px; padding: 3px 4px; }
+  .wb-head-left { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .wb-project-name { font-size: 13.5px; padding: 3px 4px; flex: 1 1 0; width: 0; min-width: 0; max-width: none; text-overflow: ellipsis; }
+  .wb-run-clock { display: none; }
   .wb-nav-btn { height: 30px; padding: 0 8px; font-size: 11px; gap: 4px; }
   .wb-nav-btn span { max-width: 64px; overflow: hidden; text-overflow: ellipsis; }
   .wb-actionbar { height: 42px; padding: 0 8px; gap: 4px; }
