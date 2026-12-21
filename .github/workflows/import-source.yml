@@ -5,6 +5,7 @@
 # sync 4: power supplies section (9 circuits), 64 standard device profiles, sensor environment controls
 # sync 5: smart orthogonal routing, multi-add library panel, grid styles + snap, LED glow, 65 circuits, 5 new parts
 # sync 6: black drafting stage, voltage-colour wires, yellow current dots with flow toggle, IEC/ANSI switch, serif italic refs, quick-edit slider, bottom action dock
+# sync 7: elkjs auto-layout (ELK) + fixed LDR example (vertical dividers, ground symbols) + router straight links + mobile header
 name: Import source
 on:
   push:
