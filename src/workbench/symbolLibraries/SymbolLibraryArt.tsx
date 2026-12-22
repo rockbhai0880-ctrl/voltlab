@@ -1,6 +1,8 @@
 /* Renders installed vendor symbol libraries on the schematic sheet and in the Add modal. */
 import type { CSSProperties } from 'react';
 import type { WBComp } from '../model';
+import { PartRotationContext } from '../IecSymbols';
+import { useContext } from 'react';
 import { symbolForVariant, type LibrarySymbolDef } from './catalog';
 
 const INK = '#f2f7fd';
@@ -36,6 +38,7 @@ export function VendorSymbolIcon({ variant }: { variant: string }) {
 
 /** Graphic symbol stamp on the drafting sheet (no electrical terminals). */
 export function LibrarySymbolArt({ comp }: { comp: WBComp }) {
+  const rot = useContext(PartRotationContext);
   const sym = symbolForVariant(comp.variant);
   if (!sym) return null;
   const box = 78;
@@ -56,6 +59,7 @@ export function LibrarySymbolArt({ comp }: { comp: WBComp }) {
       >
         <g dangerouslySetInnerHTML={{ __html: sym.m }} />
       </svg>
+      <g transform={rot !== 0 ? `rotate(${-rot} 0 44)` : undefined}>
       <text
         className="wb-ref"
         x={0}
@@ -69,6 +73,7 @@ export function LibrarySymbolArt({ comp }: { comp: WBComp }) {
       >
         {comp.label}
       </text>
+      </g>
     </g>
   );
 }

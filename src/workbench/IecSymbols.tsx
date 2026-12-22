@@ -1,7 +1,10 @@
 /* Standard IEC 60617 electrical schematic symbols for Circuit Studio.
    Used both on the drafting sheet and as crisp SVG previews in the component library. */
-import type { CSSProperties } from 'react';
+import { createContext, useContext, type CSSProperties } from 'react';
 import type { Kit } from './model';
+
+/** Current part rotation in degrees. Text helpers read it to keep labels upright. */
+export const PartRotationContext = createContext(0);
 import { ALL_EXTRA_KITS } from './electronicsData';
 import { ExtraLibraryIcon } from './ElectronicSymbols';
 import { VendorSymbolIcon } from './symbolLibraries/SymbolLibraryArt';
@@ -54,8 +57,12 @@ export function IecDeviceTag({
   anchor?: 'start' | 'end' | 'middle';
   vertical?: boolean;
 }) {
+  // Cancel the parent part rotation around this label's own anchor so the tag stays upright.
+  const rot = useContext(PartRotationContext);
+  const upright = rot !== 0 ? `rotate(${-rot} ${x} ${y})` : undefined;
   if (vertical) {
     return (
+      <g transform={upright}>
       <text
         className="wb-ref"
         transform={`translate(${x} ${y}) rotate(-90)`}
@@ -70,9 +77,11 @@ export function IecDeviceTag({
       >
         {label}
       </text>
+      </g>
     );
   }
   return (
+    <g transform={upright}>
     <text
       className="wb-ref"
       x={x}
@@ -88,6 +97,7 @@ export function IecDeviceTag({
     >
       {label}
     </text>
+    </g>
   );
 }
 

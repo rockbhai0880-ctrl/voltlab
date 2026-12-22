@@ -382,6 +382,7 @@ export function Workbench({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [gridOn, setGridOn] = useState(true);
   const [gridStyle, setGridStyle] = useState<'dots' | 'lines'>('dots');
+  const [paperSheet, setPaperSheet] = useState(false);
   const [snapStep, setSnapStep] = useState<10 | 20 | 40>(20);
   const [symbolStd, setSymbolStd] = useState<'iec' | 'ansi'>('iec');
   const [flowDir, setFlowDir] = useState<'conventional' | 'electron'>('conventional');
@@ -2162,6 +2163,9 @@ export function Workbench({
                       <button type="button" onClick={() => { void autoAlign(); setNavMenu(null); }}>
                         <LayoutGrid size={14} /> Auto-Layout Parts (ELK)
                       </button>
+                      <button type="button" onClick={() => setPaperSheet((v) => !v)}>
+                        <FileSpreadsheet size={14} /> Sheet {paperSheet ? 'Paper' : 'Dark stage'}
+                      </button>
                       <button type="button" onClick={() => { changeOrientation(orientation === 'landscape' ? 'portrait' : 'landscape'); setNavMenu(null); }}>
                         {orientation === 'landscape' ? <Smartphone size={14} /> : <Monitor size={14} />} {orientation === 'landscape' ? 'Portrait Sheet' : 'Landscape Sheet'}
                       </button>
@@ -2345,7 +2349,7 @@ export function Workbench({
       {toast && <div className="wb-toast" role="status">{toast}</div>}
 
       {/* Full-screen working canvas */}
-      <main className={`wb-stage wb-stage-${view}`}>
+      <main className={`wb-stage wb-stage-${view}${paperSheet && view === 'schematic' ? ' wb-paper' : ''}`}>
         {(probePick || probes.length === 1 || wireStart) && (
           <div className="wb-float-prompt" role="status">
             <span>

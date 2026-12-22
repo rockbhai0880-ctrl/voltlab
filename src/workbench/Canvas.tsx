@@ -43,6 +43,7 @@ import { ElectronicSchematicSymbol, ElectronicWiringArt } from './ElectronicSymb
 import { LibrarySymbolArt } from './symbolLibraries/SymbolLibraryArt';
 import { meterReading, type MeterMode } from './Instruments';
 import { smartWireGeometry, type RouteObstacle } from './routing';
+import { PartRotationContext } from './IecSymbols';
 
 export interface TermRef extends WBTerminal {
   x: number;
@@ -1868,11 +1869,21 @@ export function WorkbenchCanvas({
           const minTop = Math.min(...project.components.map((c) => c.y - BOX_SPEC[c.kit].h / 2));
           const maxBot = Math.max(...project.components.map((c) => c.y + BOX_SPEC[c.kit].h / 2));
           const headY = Math.min(66, minTop - 28);
+          const box = (list: typeof project.components) => ({
+            x: Math.min(...list.map((c) => c.x - BOX_SPEC[c.kit].w / 2)) - 26,
+            y: Math.min(...list.map((c) => c.y - BOX_SPEC[c.kit].h / 2)) - 20,
+            x2: Math.max(...list.map((c) => c.x + BOX_SPEC[c.kit].w / 2)) + 26,
+            y2: Math.max(...list.map((c) => c.y + BOX_SPEC[c.kit].h / 2)) + 20,
+          });
+          const cb = box(ctrlComps);
+          const pb = box(powerComps);
           return (
             <g pointerEvents="none" opacity={0.82}>
               <text x={ctrlCenterX} y={headY} textAnchor="middle" fontSize={8.5} fill={IEC.dim} fontWeight={700} letterSpacing="0.14em" fontFamily="var(--mono)">CONTROL CIRCUIT · 230 V AC</text>
               <text x={pwrCenterX} y={headY} textAnchor="middle" fontSize={8.5} fill={IEC.dim} fontWeight={700} letterSpacing="0.14em" fontFamily="var(--mono)">POWER CIRCUIT · 415 V 3~</text>
-              <line x1={divX} y1={headY - 8} x2={divX} y2={Math.max(760, maxBot + 40)} stroke="#263140" strokeWidth={1.1} strokeDasharray="5 5" />
+              <line x1={divX} y1={headY - 8} x2={divX} y2={Math.max(760, maxBot + 40)} stroke="#3a4a5e" strokeWidth={1.1} strokeDasharray="5 5" />
+              <rect x={cb.x} y={Math.min(cb.y, headY - 16)} width={Math.max(10, Math.min(cb.x2, divX - 14) - cb.x)} height={Math.max(10, cb.y2 - Math.min(cb.y, headY - 16))} rx={6} fill="none" stroke={IEC.dim} strokeOpacity={0.34} strokeWidth={0.9} strokeDasharray="3 5" />
+              <rect x={Math.max(pb.x, divX + 14)} y={Math.min(pb.y, headY - 16)} width={Math.max(10, pb.x2 - Math.max(pb.x, divX + 14))} height={Math.max(10, pb.y2 - Math.min(pb.y, headY - 16))} rx={6} fill="none" stroke={IEC.dim} strokeOpacity={0.34} strokeWidth={0.9} strokeDasharray="3 5" />
             </g>
           );
         })()}
@@ -2045,6 +2056,12 @@ export function WorkbenchCanvas({
                 onPointerLeave={() => setHoverWire((prev) => (prev === wire.id ? null : prev))}
                 onPointerDown={(e) => onWirePointerDown(e, wire.id)}
               />
+              {view === 'schematic' && wire.label && !isTraced && (
+                <g transform={`translate(${mid.x} ${mid.y - 8})`} pointerEvents="none">
+                  <rect x={-wire.label.length * 2.7 - 4} y={-8} width={wire.label.length * 5.4 + 8} height={12} rx={3} fill={IEC.bg} opacity={0.88} />
+                  <text x={0} y={2} textAnchor="middle" fontSize={7.4} fill={IEC.ink} fontWeight={700} fontFamily="var(--mono)">{wire.label}</text>
+                </g>
+              )}
               {isTraced && view !== 'ar' && (
                 <g transform={`translate(${mid.x} ${mid.y - 16})`} pointerEvents="none">
                   <rect x={-Math.max(46, traceText.length * 3.1 + 10)} y={-10} width={Math.max(92, traceText.length * 6.2 + 20)} height={18} rx={4} fill="#0e141b" stroke={isSelected ? '#3fb950' : '#5eead4'} strokeWidth={1.2} />
@@ -2122,7 +2139,7 @@ export function WorkbenchCanvas({
                 {/* Generous transparent hit-box so grabbing thin IEC symbols works reliably on mouse & touch */}
                 <rect x={-spec.w / 2 - 6} y={-spec.h / 2 - 6} width={spec.w + 12} height={spec.h + 12} rx={6} fill="transparent" />
                 {artMode === 'schematic'
-                  ? <SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} probes={probes} meterMode={meterMode} symbolStd={symbolStd} />
+                  ? <PartRotationContext.Provider value={rot}><SchematicLineArt comp={comp} solved={solved} runtime={runtime} project={project} probes={probes} meterMode={meterMode} symbolStd={symbolStd} /></PartRotationContext.Provider>
                   : <WiringArt comp={comp} solved={solved} runtime={runtime} timerLeft={timerLeft} project={project} probes={probes} meterMode={meterMode} />}
               </g>
             </g>
@@ -2248,6 +2265,37 @@ export function WorkbenchCanvas({
           );
         })()}
       </g>
+      {/* Drafting sheet frame and title block, drawn in screen space so it stays like a printed sheet. */}
+      {sch && (() => {
+        const frame = 10;
+        const bw = Math.min(252, Math.max(180, viewW - 40));
+        const bh = 70;
+        const bx = viewW - frame - 6 - bw;
+        const by = viewH - frame - 6 - bh;
+        const date = new Date().toISOString().slice(0, 10);
+        return (
+          <g pointerEvents="none">
+            <rect x={frame} y={frame} width={Math.max(1, viewW - frame * 2)} height={Math.max(1, viewH - frame * 2)} fill="none" stroke={IEC.dim} strokeWidth={1} opacity={0.55} />
+            <rect x={frame + 4} y={frame + 4} width={Math.max(1, viewW - frame * 2 - 8)} height={Math.max(1, viewH - frame * 2 - 8)} fill="none" stroke={IEC.dim} strokeWidth={0.6} opacity={0.3} />
+            <g transform={`translate(${bx} ${by})`}>
+              <rect x={0} y={0} width={bw} height={bh} fill={IEC.bg} stroke={IEC.dim} strokeWidth={1} opacity={0.96} />
+              <line x1={0} y1={26} x2={bw} y2={26} stroke={IEC.dim} strokeWidth={0.7} opacity={0.7} />
+              <line x1={0} y1={50} x2={bw} y2={50} stroke={IEC.dim} strokeWidth={0.7} opacity={0.7} />
+              <line x1={bw * 0.44} y1={26} x2={bw * 0.44} y2={bh} stroke={IEC.dim} strokeWidth={0.7} opacity={0.7} />
+              <line x1={bw * 0.74} y1={26} x2={bw * 0.74} y2={bh} stroke={IEC.dim} strokeWidth={0.7} opacity={0.7} />
+              <text x={8} y={17} fontSize={11.5} fill={IEC.ink} fontFamily="Georgia, 'Times New Roman', serif" fontStyle="italic" fontWeight={700}>
+                {(project.name || 'Untitled circuit').slice(0, Math.max(12, Math.floor(bw / 9)))}
+              </text>
+              <text x={8} y={40} fontSize={7} fill={IEC.dim} fontWeight={700} letterSpacing="0.08em" fontFamily="var(--mono)">SHEET 1 / 1</text>
+              <text x={bw * 0.44 + 6} y={40} fontSize={7} fill={IEC.dim} fontWeight={700} letterSpacing="0.08em" fontFamily="var(--mono)">SYMBOLS {symbolStd.toUpperCase()}</text>
+              <text x={bw * 0.74 + 6} y={40} fontSize={7} fill={IEC.dim} fontWeight={700} letterSpacing="0.08em" fontFamily="var(--mono)">SCALE {Math.round(zoom * 100)}%</text>
+              <text x={8} y={63} fontSize={7} fill={IEC.dim} fontWeight={600} letterSpacing="0.06em" fontFamily="var(--mono)">{date} · VOLTLAB CIRCUIT STUDIO</text>
+              <text x={bw * 0.44 + 6} y={63} fontSize={7} fill={IEC.dim} fontWeight={600} letterSpacing="0.06em" fontFamily="var(--mono)">DRAWN VB</text>
+              <text x={bw * 0.74 + 6} y={63} fontSize={7} fill={IEC.dim} fontWeight={600} letterSpacing="0.06em" fontFamily="var(--mono)">REV 1.0</text>
+            </g>
+          </g>
+        );
+      })()}
     </svg>
   );
 }

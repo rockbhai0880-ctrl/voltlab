@@ -520,6 +520,29 @@
   background: #0b0f14;
 }
 
+/* Paper sheet look: white drafting paper with dark ink, like a printed textbook page.
+   The SVG is inverted and hue-rotated so every colour keeps its meaning. */
+.wb-stage.wb-paper {
+  background: #efe9dc;
+}
+
+.wb-stage.wb-paper .wb-canvas-wrap {
+  background: #f7f2e6;
+}
+
+.wb-stage.wb-paper .wb-svg {
+  filter: invert(1) hue-rotate(180deg) saturate(1.15) contrast(1.04);
+}
+
+.wb-stage.wb-paper .wb-empty {
+  color: #3b4654;
+  background: rgba(247, 242, 230, 0.78);
+}
+
+.wb-stage.wb-paper .wb-empty b {
+  color: #111827;
+}
+
 .wb-canvas-wrap {
   position: relative;
   width: 100%;
