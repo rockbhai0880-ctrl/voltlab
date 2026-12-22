@@ -4,6 +4,7 @@
    places parts left-to-right and keeps wires orthogonal and apart.
    Only the node positions are used; VoltLab's own router draws the wires. */
 import { BOX_SPEC, terminalDefs, type WBComp, type WBProject } from './model';
+import { textbookLayoutProject } from './textbookLayout';
 
 type Side = 'NORTH' | 'SOUTH' | 'EAST' | 'WEST';
 
@@ -53,6 +54,10 @@ function portSides(c: WBComp): Map<string, Side> {
  */
 export async function elkLayoutProject(project: WBProject, step = 20): Promise<WBProject> {
   if (project.components.length === 0) return project;
+  // Electronics schematics use the textbook placement engine (vertical dividers,
+  // stepped columns, top / bottom rails, ground symbols, junction dots).
+  const textbook = textbookLayoutProject(project, step);
+  if (textbook !== project) return textbook;
 
   const sizes = new Map<string, { w: number; h: number }>();
   const children: ElkGraph['children'] = project.components.map((c) => {

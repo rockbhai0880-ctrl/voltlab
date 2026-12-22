@@ -42,7 +42,7 @@ import { ALL_EXTRA_KITS } from './electronicsData';
 import { ElectronicSchematicSymbol, ElectronicWiringArt } from './ElectronicSymbols';
 import { LibrarySymbolArt } from './symbolLibraries/SymbolLibraryArt';
 import { meterReading, type MeterMode } from './Instruments';
-import { smartWireGeometry, type RouteObstacle } from './routing';
+import { routeSchematicWires } from './netRouting';
 import { PartRotationContext } from './IecSymbols';
 
 export interface TermRef extends WBTerminal {
@@ -1655,16 +1655,12 @@ export function WorkbenchCanvas({
   const maxMotorA = Math.max(0, ...Object.values(solved.motors).filter((m) => m.on).map((m) => m.current));
   const flowSec = maxMotorA > 0 ? Math.max(0.35, Math.min(1.4, 8 / (maxMotorA + 4))) : 1.1;
 
-  /* Schematic wires with no manual bends use the obstacle-aware orthogonal router.
-     Wires keep their manual bends or explicit HV / VH route when the user sets them. */
+  /* Auto wires are routed by electrical net: shared supply / ground rails and
+     one orthogonal trunk per signal net. Manual bends and HV / VH routes still win. */
+  const autoRouting = useMemo(() => routeSchematicWires(project, snapStep), [project, snapStep]);
   const wireGeos = useMemo(() => {
     const map = new Map<string, { pts: Pt[]; d: string; mid: Pt }>();
     if (view !== 'schematic') return map;
-    const obstacles: RouteObstacle[] = project.components.map((c) => {
-      const s = BOX_SPEC[c.kit];
-      return { id: c.id, x: c.x, y: c.y, w: s.w + 8, h: s.h + 8 };
-    });
-    const usedNodes = new Set<string>();
     for (const w of project.wires) {
       const a = termPos(w.from.comp, w.from.term);
       const b = termPos(w.to.comp, w.to.term);
@@ -1674,25 +1670,11 @@ export function WorkbenchCanvas({
       const opts = { bendX: w.bendX ?? 0, bendY: w.bendY ?? 0, route: w.route ?? 'auto' as const };
       const geo = manual
         ? wireGeometry(a, b, w.bend ?? 0, opts)
-        : smartWireGeometry(a, b, {
-            obstacles,
-            excludeIds: [w.from.comp, w.to.comp],
-            usedNodes,
-            grid: snapStep,
-          }) ?? wireGeometry(a, b, 0, { bendX: 0, bendY: 0, route: 'auto' });
+        : autoRouting.geos.get(w.id) ?? wireGeometry(a, b, 0, { bendX: 0, bendY: 0, route: 'auto' });
       map.set(w.id, geo);
-      // Mark the path so later wires prefer open channels and do not stack on top of it.
-      for (let i = 1; i < geo.pts.length; i++) {
-        const p0 = geo.pts[i - 1];
-        const p1 = geo.pts[i];
-        const steps = Math.max(1, Math.round(Math.hypot(p1.x - p0.x, p1.y - p0.y) / 20));
-        for (let k = 0; k <= steps; k++) {
-          usedNodes.add(`${Math.round(p0.x + ((p1.x - p0.x) * k) / steps)},${Math.round(p0.y + ((p1.y - p0.y) * k) / steps)}`);
-        }
-      }
     }
     return map;
-  }, [project, view, snapStep]);
+  }, [project, view, autoRouting]);
 
   const sorted = selected ? [...project.components].sort((a, b) => (a.id === selected ? 1 : 0) - (b.id === selected ? 1 : 0)) : project.components;
 
@@ -1707,10 +1689,16 @@ export function WorkbenchCanvas({
       else counts.set(k, { x, y, n: 1 });
     };
     const wirePtsList: Pt[][] = [];
+    for (const j of autoRouting.junctions) {
+      if (!junctions.some((q) => Math.hypot(q.x - j.x, q.y - j.y) < 4)) junctions.push({ x: j.x, y: j.y });
+    }
     for (const w of project.wires) {
       const a = termPos(w.from.comp, w.from.term);
       const b = termPos(w.to.comp, w.to.term);
       if (!a || !b) continue;
+      const manual =
+        (w.bend ?? 0) !== 0 || (w.bendX ?? 0) !== 0 || (w.bendY ?? 0) !== 0 || (w.route ?? 'auto') !== 'auto';
+      if (!manual) continue;
       const geo = wireGeos.get(w.id) ?? wireGeometry(a, b, w.bend ?? 0);
       wirePtsList.push(geo.pts);
       bump(geo.pts[0].x, geo.pts[0].y);

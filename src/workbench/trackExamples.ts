@@ -2,6 +2,7 @@
    analog electronics, digital combinational and sequential). PLC circuits reuse the motor examples. */
 
 import { itemFor, makeComponent, type WBComp, type WBCompProps, type WBProject, type WireColorKey } from './model';
+import { textbookLayoutProject } from './textbookLayout';
 
 interface Def {
   id: string;
@@ -1069,5 +1070,6 @@ Object.assign(BUILDERS, {
 export function trackExampleProject(title: string, kind: string, note?: string): WBProject | null {
   const fn = BUILDERS[kind];
   if (!fn) return null;
-  return fn(title, note ?? '');
+  // Every track sheet is drawn with the textbook placement rules on open.
+  return textbookLayoutProject(fn(title, note ?? ''));
 }
