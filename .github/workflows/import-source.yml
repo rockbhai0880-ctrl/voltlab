@@ -8,6 +8,7 @@
 # sync 7: elkjs auto-layout (ELK) + fixed LDR example (vertical dividers, ground symbols) + router straight links + mobile header
 # sync 8: installed symbol libraries - ElectricalSymbolLibrary (74), SchematicSymbolsSVG (47), CircuiTikZ Designer (105)
 # sync 9: textbook sheet look (paper sheet toggle, title block + frame, dotted circuit boxes, wire net labels, upright refs on rotated parts) + real 3D parts (DIP ICs, resistors, caps, LEDs, TO-92/TO-220, transformer, instruments), PCB board, ferrules, DIN clamps, studio lighting, selection ring
+# sync 10: textbook schematic engine - net-based wiring with shared rails/trunks and junction dots, vertical voltage dividers, aligned signal rows, common GND symbol, textbook auto-layout on all track examples + ELK button
 name: Import source
 on:
   push:
