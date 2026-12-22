@@ -7,6 +7,7 @@
 # sync 6: black drafting stage, voltage-colour wires, yellow current dots with flow toggle, IEC/ANSI switch, serif italic refs, quick-edit slider, bottom action dock
 # sync 7: elkjs auto-layout (ELK) + fixed LDR example (vertical dividers, ground symbols) + router straight links + mobile header
 # sync 8: installed symbol libraries - ElectricalSymbolLibrary (74), SchematicSymbolsSVG (47), CircuiTikZ Designer (105)
+# sync 9: textbook sheet look (paper sheet toggle, title block + frame, dotted circuit boxes, wire net labels, upright refs on rotated parts) + real 3D parts (DIP ICs, resistors, caps, LEDs, TO-92/TO-220, transformer, instruments), PCB board, ferrules, DIN clamps, studio lighting, selection ring
 name: Import source
 on:
   push:
